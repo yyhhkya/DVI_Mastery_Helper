@@ -521,9 +521,15 @@ const module = { exports: {} };
         return null;
     };
 
+    const officialSecondsOf = (task, options) => {
+        const rates = options?.officialRates;
+        if (!rates || !task || task.sourceType || (task.kind !== 'gather' && task.kind !== 'craft') || !(task.remaining > 0)) return null;
+        const entry = typeof rates.get === 'function' ? rates.get(`${task.baseItemId}:${task.rarity}`) : rates[`${task.baseItemId}:${task.rarity}`];
+        return entry && Number.isFinite(entry.rate) && entry.rate > 0 ? task.remaining * entry.rate : null;
+    };
     function rankTask(task, options = {}) {
         if (task.kind === 'forge') return forgeDifficulty(task);
-        const seconds = task.rankingSeconds ?? task.expectedSeconds ?? task.seconds;
+        const seconds = officialSecondsOf(task,options) ?? task.rankingSeconds ?? task.expectedSeconds ?? task.seconds;
         const duration = Number.isFinite(seconds) ? Math.log10(1 + seconds / Math.max(1,task.rankingGain ?? task.gain)) * 400 : 6000;
         const production = isManufacturing(task);
         const purchase = task.materials.some(m => m.missing > 0) ? 260 : 0;
@@ -884,6 +890,8 @@ const module = { exports: {} };
                 randomOutput, progress: Math.min(1, current / milestone.target)
             };
             if (source) Object.assign(task,{sourceId:source.id,sourceType:source.sourceType,sourceKind:'job',sourceJobId:job.id,actionName:job.nameZh || job.name});
+            const official = officialSecondsOf(task,options);
+            if (official !== null) task.expectedSeconds = official;
             const work = !upgrade && character.scheduledWork?.get(job.id);
             const scheduled = work && (inputs.length === 0 || source?.sourceType === 'pet' ? work.all : work.rarities.get(rarity));
             task.queueQualityUnknown = !scheduled?.count && !!work?.unknownQuality?.count;
@@ -3210,6 +3218,7 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
         officialRateAt = Date.now();
         for (const view of listViews.values()) view.route = null;
         render();
+        replan();
     }
     const scheduleOfficialScan = () => {
         if (officialScanTimer || disposed || document.hidden) return;
@@ -3229,18 +3238,18 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
             return;
         }
         if (planTimer) { clearTimeout(planTimer); timers.delete(planTimer); planTimer = null; }
-        const revision = ++planRevision, person = character, sourceSignature = signature, sourcePrices = quotes();
+        const revision = ++planRevision, person = character, sourceSignature = signature, sourcePrices = quotes(), sourceOfficialAt = officialRateAt;
         const context = planningContext = planningKey();
         const current = () => !disposed && revision === planRevision && catalogVerified && !document.hidden && (!prefs.collapsed || force) && samePerson(person,character) && context === planningKey();
         planning = true; planDeferred = false;
         let computeMs = 0;
         const steps = (function* () {
             const materialPriceSort = prefs.materialPriceSort, autoQueue = prefs.autoQueue !== false;
-            if (!planSource || planSource.signature !== sourceSignature || planSource.prices !== sourcePrices || planSource.materialPriceSort !== materialPriceSort || planSource.autoQueue !== autoQueue) {
-                const result = yield* CORE.planTaskSteps(person, DATA, { includeForge:true, allMilestones:true, sortTasks:false, prices:sourcePrices, materialCostSort:materialPriceSort, requireMaterialQuotes:materialPriceSort, keepUnquoted:true, autoQueue });
+            if (!planSource || planSource.signature !== sourceSignature || planSource.prices !== sourcePrices || planSource.officialAt !== sourceOfficialAt || planSource.materialPriceSort !== materialPriceSort || planSource.autoQueue !== autoQueue) {
+                const result = yield* CORE.planTaskSteps(person, DATA, { includeForge:true, allMilestones:true, sortTasks:false, prices:sourcePrices, officialRates, materialCostSort:materialPriceSort, requireMaterialQuotes:materialPriceSort, keepUnquoted:true, autoQueue });
                 if (!result.summary || !Array.isArray(result.tasks)) throw new Error('任务数据无效');
                 if (!current()) throw new DOMException('计算状态已变化','AbortError');
-                planSource = {signature:sourceSignature,prices:sourcePrices,materialPriceSort,autoQueue,result};
+                planSource = {signature:sourceSignature,prices:sourcePrices,officialAt:sourceOfficialAt,materialPriceSort,autoQueue,result};
             }
             const sourcePlan = planSource, reusableRoutes = routeSource?.plan === sourcePlan && routeSource.coins === person.coins && routeSource.monitor === monitorSaved;
             const nextPlan = {tasks:sourcePlan.result.tasks.slice(),summary:{...sourcePlan.result.summary}};
