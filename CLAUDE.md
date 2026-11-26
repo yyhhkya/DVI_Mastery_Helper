@@ -24,6 +24,7 @@ Deep Vein Idle（DVI）的油猴单文件插件，外加一套游戏数据同步
 - 指纹算法是 FNV-1a：`长度:8位十六进制`，与插件内 `sourceFingerprint` 一致。
 - 同步脚本只改元信息（`version` / `bundle` / `retrievedDate` / `sourceUrl`）和指纹，**不改内置数据本身**。
 - 插件运行时自动兜底：实时 bundle 指纹未知且 `extractGameData` 失败时，改用 `BUNDLED_GAME_DATA`（覆盖新 url/bundle/日期），面板提示「暂用内置数据」，并立即触发一次脚本更新检查；兜底结果不写 sessionStorage 缓存，插件更新后自动换用新数据。
+- 插件空闲时每 5 分钟重取首页 HTML，解析出新的入口 bundle 地址；与当前 bundle 不同就自动下载重新解析，无需刷新页面。
 - 如果游戏真的新增物品/任务，只换指纹不够，需要重新提取数据。
 - 同步脚本默认模板就是输出文件，原地覆盖且不生成 `.bak`；改动前自行备份。
 

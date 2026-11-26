@@ -4702,6 +4702,33 @@ function startMasteryAssistant(CORE, LOADER) {
         const urls = [...candidates.values()].sort((a,b) => b.score-a.score || b.order-a.order).slice(0,8).map(item => item.url);
         return urls.length ? urls : null;
     }
+    const bundleFromHTML = html => {
+        const candidates = new Map();
+        const add = (raw,weight) => {
+            try {
+                const url = new URL(raw,location.origin + '/');
+                if (url.origin !== location.origin || !/\.(?:m?js)$/i.test(url.pathname)) return;
+                const path = url.pathname.toLowerCase(), name = path.slice(path.lastIndexOf('/')+1);
+                const entry = /(^|[-_.])(index|main|app|game|client)([-_.]|$)/.test(name);
+                const hashedEntry = entry && /[-_.][\w-]{6,}\.(?:m?js)$/i.test(name);
+                const score = weight + (entry ? 30 : 0) + (hashedEntry ? 20 : 0);
+                const prior = candidates.get(url.href);
+                if (!prior || score > prior.score) candidates.set(url.href,{url:url.href,score});
+            } catch (_) {}
+        };
+        for (const match of html.matchAll(/<script[^>]+src=["']([^"']+\.m?js)["']/gi)) add(match[1],100);
+        for (const match of html.matchAll(/<link[^>]+href=["']([^"']+\.m?js)["']/gi)) add(match[1],50);
+        return [...candidates.values()].sort((a,b) => b.score-a.score)[0]?.url || '';
+    };
+    async function fetchHomeBundle(signal) {
+        try {
+            const response = await fetch(location.origin + '/?dvi_probe=' + Date.now(),{method:'GET',credentials:'omit',cache:'no-store',redirect:'follow',headers:{Accept:'text/html'},signal});
+            if (!response.ok) return '';
+            const html = await response.text();
+            if (!html || html.length > 2000000) return '';
+            return bundleFromHTML(html);
+        } catch (_) { return ''; }
+    }
     const sourceSignatureOf = urls => [...new Set(urls || [])].sort().join('\n');
     const observeSourceCandidates = (urls, trigger = false) => {
         const list = urls || [], signature = sourceSignatureOf(list), primary = list[0] || '';
@@ -4782,12 +4809,13 @@ function startMasteryAssistant(CORE, LOADER) {
         if (disposed || sourceProbeBusy) return;
         sourceProbeBusy = true;
         const controller = sourceProbeController = new AbortController();
-        const timeout = setTimeout(() => controller.abort(),8000);
+        const timeout = setTimeout(() => controller.abort(),15000);
         try {
             const urls = sourceURLs() || [];
             if (observeSourceCandidates(urls,true)) return;
             if (document.hidden || running) return;
-            const url = sourceTarget || activeSource || urls[0];
+            const discovered = await fetchHomeBundle(controller.signal);
+            const url = discovered && discovered !== activeSource && discovered !== sourceTarget ? discovered : sourceTarget || activeSource || urls[0];
             if (!url) return;
             const response = await fetch(url,{method:'GET',credentials:'omit',cache:'no-store',redirect:'error',headers:{Accept:'application/javascript'},signal:controller.signal});
             if (response.status === 304) return;
@@ -4795,7 +4823,7 @@ function startMasteryAssistant(CORE, LOADER) {
                 const source = await response.text();
                 if (source && source.length <= 12000000 && !/^\s*</.test(source)) {
                     const fingerprint = sourceFingerprint(source);
-                    if (running || sourceTarget && sourceTarget !== url || !sourceTarget && activeSource && activeSource !== url) return;
+                    if (running || sourceTarget && sourceTarget !== url || url !== discovered && !sourceTarget && activeSource && activeSource !== url) return;
                     if (failedSource?.url === url && failedSource.fingerprint === fingerprint) return;
                     if (url !== activeSource || !activeFingerprint || fingerprint !== activeFingerprint) {
                         preparedSource = {url,response,source};
