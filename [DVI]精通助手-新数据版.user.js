@@ -2757,7 +2757,7 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
         const value = match ? Number(match[1].replace(/,/g,'')) : NaN;
         return Number.isSafeInteger(value) && value > 0 ? value : null;
     };
-    const officialEntryOf = task => task?.kind === 'gather' && !task.sourceType && Number.isFinite(task.remaining) && task.remaining > 0 ? officialRates.get(`${task.baseItemId}:${task.rarity}`) ?? null : null;
+    const officialEntryOf = task => task && (task.kind === 'gather' || task.kind === 'craft') && !task.sourceType && Number.isFinite(task.remaining) && task.remaining > 0 ? officialRates.get(`${task.baseItemId}:${task.rarity}`) ?? null : null;
     const taskTime = task => {
         const entry = officialEntryOf(task);
         if (entry?.rate > 0) return `约 ${duration(task.remaining*entry.rate)}`;
