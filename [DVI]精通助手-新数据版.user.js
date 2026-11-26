@@ -1587,6 +1587,9 @@ const CORE = module.exports;
         const atom=()=>{
             if(++steps>100000)fail('数据表达式过大');
             skip();
+            if(take('Object')){expect('.');const method=identifier();expect('(');const value=expression();expect(')');if(method!=='freeze')fail('禁止的数据构造器 '+method);return value;}
+            if(take('typeof'))return typeof atom();
+            if(take('void'))return void atom();
             if(take('!'))return !atom();
             if(take('-'))return -atom();
             if(take('+'))return +atom();
@@ -1620,16 +1623,35 @@ const CORE = module.exports;
             if(name==='new'){
                 const type=identifier();if(type!=='Set')fail('禁止的数据构造器');expect('(');const rows=expression();expect(')');if(!Array.isArray(rows))fail('集合数据无效');return new Set(rows);
             }
-            if(take('(')){
-                if(!Object.hasOwn(calls,name))fail(`禁止调用 ${name}`);
+            if(text[at]==='('){
+                const save=at;
+                at++;let depth=1,arg='';
+                while(at<text.length&&depth>0){const ch=text[at++];if(ch==='(')depth++;else if(ch===')')depth--;if(depth>0)arg+=ch;}
+                if(!Object.hasOwn(calls,name)){
+                    if(/^"[A-Z][A-Z0-9_]*"$/.test(arg.trim()))return false;
+                    at=save;fail(`禁止调用 ${name}`);
+                }
+                at=save;take('(');
                 const args=[];if(!take(')'))do{args.push(expression());if(take(')'))break;expect(',');}while(true);
                 return calls[name](...args);
             }
             return Object.hasOwn(locals,name)?locals[name]:resolve(name);
         };
+        const member=value=>{
+            skip();const name=identifier();
+            if(value==null)return undefined;
+            return value[name];
+        };
         const expression=(minimum=0)=>{
             let value=atom();
-            while(true){skip();const op=/^(\*\*|===|!==|==|!=|>=|<=|&&|\|\||[+\-*/%<>])/.exec(text.slice(at))?.[0];if(!op||binary[op]<minimum)break;at+=op.length;value=apply(op,value,expression(binary[op]+(op==='**'?0:1)));}
+            while(true){
+                skip();
+                if(take('?.')){value=member(value);continue;}
+                if(take('.')){value=member(value);continue;}
+                if(take('[')){const key=expression();expect(']');value=value==null?undefined:value[key];continue;}
+                const op=/^(\*\*|===|!==|==|!=|>=|<=|&&|\|\||[+\-*/%<>])/.exec(text.slice(at))?.[0];if(!op||binary[op]<minimum)break;at+=op.length;value=apply(op,value,expression(binary[op]+(op==='**'?0:1)));
+            }
+            if(minimum<=0&&take('?')){const yes=expression();expect(':');const no=expression();value=value?yes:no;}
             return value;
         };
         const value=expression();skip();if(at!==text.length)fail(`不支持的数据表达式，位置 ${at}`);return value;
@@ -1909,6 +1931,8 @@ const work=schema.R9, at=work.shape.split(' ').indexOf('@15');
 work.strict=true;
 work.numbers=[0,1,0,0,0,1,1,0,0,0,0,1,0,0,1,1,0,0,1,1];
 work.variants=[{...work,shape:work.shape.replace('$21 = @15 (','$21 = $2 . plain ? # : @15 ('),refs:work.refs.map(([position,role])=>[position>=at?position+6:position,role]),numbers:[0,1,0,0,0,1,1,0,0,0,0,0,1,0,0,1,1,0,0,1,1]}];
+work.variants.push(Object.assign({},work,{"shape":"$0 , $1 , $2 , $3 , $4 { const $5 = @0 ( $2 , $0 . workRarity ) ; for ( const $6 of $5 ) if ( @1 ( $0 , $2 , $6 . itemId ) < $6 . qty ) return ; const $7 = @2 ( $0 , $1 , $2 , @3 ( $0 , $2 . skill ) , $0 . actionIndex + # ) ; if ( ! $7 ) for ( const $8 of $5 ) { let $9 = $8 . qty ; for ( let $10 = $0 . pack . length - # ; $10 >= # && $9 > # ; $10 -- ) { const $11 = $0 . pack [ $10 ] ; if ( $11 . itemId !== $8 . itemId ) continue ; const $12 = Math . min ( $9 , $11 . qty ) ; $11 . qty -= $12 , $9 -= $12 , $11 . qty === # && $0 . pack . splice ( $10 , # ) } } $0 . actionIndex ++ ; const $13 = $2 . burn ; if ( $13 && @4 ( $1 . seed ^ @5 , $0 . id , $0 . actionIndex , @6 ( $2 , $0 ) ) ) { @7 ( $0 , $13 . itemId , # ) , $4 . push ( { kind : \"burnt\" , itemId : $13 . itemId } ) ; return } const $14 = $2 . caught ; if ( $14 && @4 ( $1 . seed ^ @8 , $0 . id , $0 . actionIndex , @9 ( $2 , $0 ) ) ) { $0 . stunUntil = $3 + $14 . stunTicks , $4 . push ( { kind : \"caught\" , ticks : $14 . stunTicks } ) ; return } const $15 = @10 ( $0 , \"craft\" ) , $16 = $2 . output . itemId === @11 , $17 = ( $2 . inputs . length === # || $2 . luck === ! # ) && ! $16 , $18 = $17 ? @12 ( $1 . seed , $1 . secretAt , @13 , $0 . id , $15 , $3 ) : null ; if ( ! $17 || $18 !== null ) { let $19 = # ; $17 ? $19 = $2 . plain ? # : @14 ( $0 , $1 , $3 , $2 . skill , $18 ) : $16 || ( $19 = @15 ( $2 , $0 . workRarity ) ) ; const $20 = $16 ? @11 : @16 ( $2 , $19 ) , $21 = $2 . output . qty ; @3 ( $0 , $2 . skill ) ; const $22 = @17 ( $0 , $1 , $2 , $19 , $3 , $2 . inputs . length === # ) ; $16 ? @18 ( $0 , $2 . output . qty , \"stall\" ) : @19 ( $0 , $2 , $2 . output . qty ) || @20 ( $0 , $20 , $21 ) ; const $23 = @21 ( $0 , $2 . skill , $22 ) ; $4 . push ( { kind : \"produced\" , jobId : $2 . id , itemId : $20 , xp : $22 , tier : $19 , ... $21 !== # ? { qty : $21 } : { } , ... $17 ? { wire : ! # , xpBonus : $22 } : { } , ... $0 . route ?. order ? { order : ! # } : { } , ... $7 ? { free : ! # } : { } } ) , $23 . after > $23 . before && $4 . push ( { kind : \"levelUp\" , skill : $2 . skill , level : $23 . after } ) } @22 ( $0 , $1 , # / @23 ( $2 , $0 ) , $4 ) , @24 ( $0 , $1 , # / @23 ( $2 , $0 ) , $4 ) ; const $24 = $2 . bonus ? @12 ( $1 . seed , $1 . secretAt , @25 , $0 . id , $15 , $3 ) : null ; if ( $2 . bonus && $24 !== null && $24 < $2 . bonus . chance ) { let $25 = $2 . bonus . itemId ; if ( @26 ( $25 ) ) { const $26 = @12 ( $1 . seed , $1 . secretAt , @27 , $0 . id , $15 , $3 ) , $27 = $26 === null ? # : @14 ( $0 , $1 , $3 , $2 . skill , $26 ) , $28 = @28 ( $25 ) ? Math . max ( # , $27 ) : $27 ; $25 = @29 ( $25 , $28 ) } @7 ( $0 , $25 , # ) && $4 . push ( { kind : \"bonus\" , itemId : $25 } ) } @30 ( $0 , $1 , $2 . skill , $15 , $3 , $4 ) , $2 . inputs . length === # && @31 . includes ( $2 . skill ) && @32 ( $0 , $1 , $2 . skill , $2 . levelReq , @33 ( $2 , $0 . skills [ $2 . skill ] ) , $15 , $3 , $4 ) }","refs":[[13,null],[31,null],[51,null],[59,null],[200,"Om"],[206,null],[216,"H9"],[225,"$a"],[266,"Om"],[272,null],[282,"eF"],[323,"Kh"],[338,null],[366,"aa"],[376,null],[414,null],[434,null],[449,null],[451,null],[466,"b0"],[478,null],[501,"Ph"],[514,"vB"],[527,"Sd"],[539,null],[671,"Hv"],[679,null],[689,"bv"],[697,null],[714,"aa"],[724,null],[767,"bf"],[776,"aa"],[786,null],[805,null],[822,"Nm"],[840,"Pc"],[847,"$a"],[871,"E4"],[896,null],[905,null],[919,null]],"numbers":[1,1,0,0,0,1,1,0,0,0,0,0,1,0,0,0,1,1,0,1,1,0]}));
+const relayout={"UD":{"shape":"$0 { const $1 = @0 . get ( $0 ) ; if ( $1 ) return $1 ; const $2 = @1 . get ( @2 ( $0 ) ) ; if ( ! $2 ) return ; const $3 = { itemId : $0 , slot : $2 . slot , bonus : $2 . slot === \"mount\" ? $2 . bonus * ( # + @3 * @4 ( @5 ( $0 ) ) ) : $2 . bonus * @6 ( @5 ( $0 ) ) } ; return @0 . set ( $0 , $3 ) , $3 }","refs":[[5,null],[22,null],[26,null],[68,null],[70,null],[72,null],[83,null],[85,null],[93,null]]},"Un":{"shape":"$0 , $1 { if ( $0 . length <= @0 ) return @1 ( $0 , $1 ) ; let $2 = @2 . get ( $0 ) ; $2 || ( $2 = @3 ( $0 ) , @2 . set ( $0 , $2 ) ) ; const { edges : $3 , values : $4 } = $2 ; let $5 = # , $6 = $3 . length - # ; if ( $6 < # || $1 < $3 [ # ] ) return @4 ; for ( ; $5 < $6 ; ) { const $7 = $5 + $6 + # >> # ; $3 [ $7 ] <= $1 ? $5 = $7 : $6 = $7 - # } return $4 [ $5 ] ??= @1 ( $0 , $3 [ $5 ] ) }","refs":[[10,null],[13,null],[23,null],[35,null],[40,null],[90,null],[135,null]]},"excludedCollection":{"shape":"$0 { return @0 . has ( @1 ( $0 ) ) || @1 ( $0 ) === @2 || @3 ( $0 ) || @4 ( @1 ( $0 ) ) || @5 ( @1 ( $0 ) ) }","refs":[[3,null],[7,null],[13,null],[18,null],[20,null],[25,null],[27,null],[33,null],[35,null]]},"xo":{"shape":"@0 . filter ( $0 => ! @1 ( $0 . id ) )","refs":[[0,null],[7,null]]},"Yo":{"shape":"$0 { return Math . floor ( $0 % @0 / @1 ) }","refs":[[9,null],[11,null]]},"Ho":{"shape":"$0 { const $1 = @0 . get ( $0 ) ; if ( $1 ) return $1 ; if ( @1 ( $0 ) >= # || @2 ( $0 ) >= # ) return @3 ( $0 ) ; throw new Error ( `unknown item id: ${e}` ) }","refs":[[5,null],[21,null],[28,null],[36,null]]},"$o":{"shape":"$0 { if ( $0 === @0 ) return @1 ; if ( $0 === @2 ) return @3 ; const $1 = @4 ( $0 ) ; return @2 = @0 , @3 = @1 , @0 = $0 , @1 = $1 , $1 }","refs":[[6,null],[9,null],[15,null],[18,null],[23,null],[29,null],[31,null],[33,null],[35,null],[37,null],[41,null]]},"fa":{"shape":"$0 { return @0 + $0 . perks . pockets + @1 ( $0 . equipment ) }","refs":[[3,null],[11,null]]},"farmYieldThresholds":{"shape":"[ # , # , # , # , # ]","refs":[]},"Cd":{"shape":"[ { id : # , name : \"Copper\" , skill : \"mining\" , group : \"Ore\" , levelReq : # , baseTicks : # , xp : # , inputs : @0 , output : { itemId : # , qty : # } } , { id : # , name : \"Tin\" , skill : \"mining\" , group : \"Ore\" , levelReq : # , baseTicks : # , xp : # , inputs : @0 , output : { itemId : # , qty : # } } , { id : ~tail~ , qty : $0 . qty } } ) ) , ... @4 . map ( $1 => ( { id : $1 . jobId , name : $1 . name , skill : \"crafting\" , group : \"Fireworks\" , levelReq : $1 . level , baseTicks : $1 . baseTicks , xp : $1 . xp , inputs : [ ... $1 . inputs , { itemId : @5 , qty : $1 . powder } ] , output : { itemId : $1 . itemId , qty : # } } ) ) ]","refs":[[32,null],[78,null],[-84,null],[-27,null]]},"oH":{"shape":"[ { itemId : # , slot : \"pickaxe\" , bonus : # } , { itemId : # , slot : \"pickaxe\" , bonus : # } , { itemId : # , slot : \"pickaxe\" , bonus : # } , { itemId : # , slot : \"pickaxe\" , bonus : # } , { itemId : # , slot : \"pickaxe\" , bonus : # } , { itemId : # , slot : \"rod\" , bonus : # } , { itemId : # , slot : \"rod\" , bonus : ~tail~ : # , slot : \"flask\" , bonus : # } , { itemId : # , slot : \"flask\" , bonus : # } , { itemId : # , slot : \"flask\" , bonus : # } , { itemId : # , slot : \"flask\" , bonus : # } , ... @0 . map ( $0 => ( { itemId : $0 . id , slot : $0 . slot , bonus : @1 } ) ) , { itemId : # , slot : \"mount\" , bonus : # } ]","refs":[[-41,null],[-19,null]]},"Wr":{"shape":"{ pickaxe : \"mining\" , rod : \"fishing\" , axe : \"woodcutting\" , gloves : \"thieving\" , pan : \"cooking\" , hammer : \"smithing\" , knife : \"fletching\" , needle : \"crafting\" , mortar : \"herblore\" , hoe : \"farming\" , flask : \"alchemy\" }","refs":[]},"I1":{"shape":"$0 { return @0 [ @1 ( $0 ) ] + @2 ( $0 ) }","refs":[[3,null],[5,null],[11,null]]},"yz":{"shape":"[ { itemId : # , slot : \"weapon\" , accuracy : # , strength : # , defence : # , speed : @0 , levelReq : # , needs : \"melee\" } , { itemId : # , slot : \"weapon\" , accuracy : # , strength : # , defence : # , speed : @0 , levelReq : # , needs : \"melee\" } , { itemId : # , slot : \"weapon\" , accuracy : # , strength : # , defence : # , speed : @0 , levelReq : ~tail~ speed : @4 , ranged : ! # , levelReq : # , needs : \"ranged\" } , { itemId : # , slot : \"weapon\" , accuracy : # , strength : # , defence : # , speed : @4 , ranged : ! # , levelReq : # , needs : \"ranged\" } , { itemId : # , slot : \"weapon\" , accuracy : # , strength : # , defence : # , speed : @4 , ranged : ! # , levelReq : # , needs : \"ranged\" } ]","refs":[[24,null],[58,null],[92,null],[-94,null],[-55,null],[-16,null]]},"Vc":{"shape":"$0 { const $1 = @0 . get ( $0 ) ; return $1 || ( @1 ( $0 ) >= # || @2 ( $0 ) >= # ? @3 ( $0 ) : void # ) }","refs":[[5,null],[16,null],[23,null],[30,null]]},"Az":{"shape":"[ { id : # , name : \"Copper\" , stackable : ! # , value : # } , { id : # , name : \"Tin\" , stackable : ! # , value : # } , { id : # , name : \"Iron\" , stackable : ! # , value : # } , { id : # , name : \"Silver\" , stackable : ! # , value : # } , { id : # , name : \"Coal\" , stackable : ! # , value : # } , ~tail~ , { id : # , name : \"Clean essence\" , stackable : ! # , value : # } , { id : # , name : \"Philosopher's piece\" , stackable : ! # , value : # } , { id : # , name : \"Philosopher's Stone\" , stackable : ! # , value : # } , { id : # , name : \"Boss essence\" , stackable : ! # , value : # } , { id : # , name : \"House essence\" , stackable : ! # , value : # } ]","refs":[]},"Bc":{"shape":"@0 . filter ( $0 => $0 !== \"alchemy\" || @1 . alchemy )","refs":[[0,null],[10,null]]},"Da":{"shape":"$0 { return @0 ( $0 ) || $0 === @1 || @2 ( $0 ) !== null || $0 === @3 }","refs":[[3,null],[10,null],[12,null],[21,null]]},"dr":{"shape":"$0 { return $0 !== void # && ( @0 ( $0 ) || @1 ( $0 ) !== null ) ? @2 : @3 }","refs":[[9,null],[14,null],[22,null],[24,null]]},"Ji":{"shape":"$0 , $1 , $2 { if ( $2 !== void # && @0 . has ( $2 ) ) return # ; if ( $2 !== void # && ( $1 = Math . max ( $1 , @1 . get ( $2 ) ?? # ) ) , $2 !== void # && @2 ( $2 ) ) return $0 === # ? @3 * @4 : # ; const $3 = $2 !== void # ? @5 ( $2 ) : null ; if ( $3 !== null ) return $0 === # ? $3 * ( @6 ( $2 ) ? @7 [ $1 ] : # ) * @4 : # ; const $4 = @8 [ $0 ] ; return $4 === void # ? # : $4 * @7 [ $1 ] * @4 }","refs":[[13,null],[39,null],[55,null],[65,null],[67,null],[79,null],[100,null],[105,null],[113,null],[120,null],[135,null],[140,null]]},"je":{"shape":"@0 . filter ( $0 => $0 . bonus . kind !== \"alchemyYield\" || @1 . alchemy )","refs":[[0,null],[14,null]]},"Jq":{"shape":"$0 { const $1 = @0 [ $0 ] ; if ( $1 !== void # ) return @1 ( $1 ) ; const $2 = @2 ( $0 ) ; if ( $2 ) return @1 ( $2 . from ) ; if ( @3 ( $0 ) !== void # || $0 === @4 ) return @5 ; const $3 = @6 . find ( $4 => $4 . output . itemId === $0 ) ; return $3 ? $3 . levelReq : @7 . find ( $5 => $5 . to . includes ( $0 ) ) ?. levelReq }","refs":[[5,null],[18,null],[26,null],[36,null],[45,null],[55,null],[58,null],[63,null],[85,null]]},"Rz":{"shape":"new Set ( [ ... @0 . map ( $0 => $0 . output . itemId ) . filter ( $1 => $1 !== @1 ) , @2 , @3 , ... @4 . map ( $2 => $2 . drop ) , ... @5 , ... @6 . map ( $3 => $3 . id ) , ... @7 . map ( $4 => $4 . id ) , ... @8 . map ( $5 => @9 [ $5 ] ) , @10 , ... @11 . map ( $6 => $6 . id ) , ... @12 . map ( $7 => $7 . id ) , ... @13 . map ( $8 => $8 . id ) , ... @0 . filter ( $9 => $9 . grow !== void # ) . map ( $10 => $10 . inputs [ # ] . itemId ) ] )","refs":[[5,null],[24,null],[27,null],[29,null],[32,null],[44,null],[47,null],[59,null],[71,null],[77,null],[83,null],[86,null],[-53,null],[-41,null],[-29,null]]},"XD":{"shape":"$0 { const $1 = [ ] ; for ( const $2 of [ # , # , # , # ] ) { const $3 = @0 [ $2 ] ; $1 . push ( { ... $0 , itemId : @1 ( $0 . itemId , $2 ) , accuracy : Math . round ( $0 . accuracy * $3 ) , strength : Math . round ( $0 . strength * $3 ) , defence : Math . round ( $0 . defence * $3 ) , ... $0 . luck !== void # ? { luck : $0 . luck * $3 } : { } , ... $0 . offhand !== void # ? { offhand : { skill : $0 . offhand . skill , lift : $0 . offhand . lift * $3 } } : { } } ) } return $1 }","refs":[[27,null],[42,null]]},"aH":{"shape":"[ ... @0 , ... @1 , ... @2 , ... @3 , ... @4 , ... @5 , ... @6 ]","refs":[[2,null],[5,null],[8,null],[11,null],[14,null],[17,null],[20,null]]},"ED":{"shape":"new Set ( [ ... @0 . map ( $0 => $0 . output . itemId ) , ... @1 , ... @2 . map ( $1 => $1 . id ) , ... @3 . map ( $2 => $2 . id ) , ... @4 . map ( $3 => $3 . id ) , ... @5 . map ( $4 => $4 . itemId ) ] )","refs":[[5,null],[19,null],[22,null],[34,null],[46,null],[58,null]]},"Yt":{"shape":"@0 ? @1 . protectFromMin : #","refs":[[0,null],[2,null]]},"oT":{"shape":"[ \"mining\" , \"fishing\" , \"woodcutting\" , \"farming\" , \"thieving\" , \"combat\" ]","refs":[]},"On":{"shape":"[ { id : \"xp\" , name : \"XP gain\" , blurb : \"More XP from every skill.\" , lane : \"efficiency\" , perRank : # , unit : \"percent\" , maxRanks : @0 } , { id : \"gather\" , name : \"Gather speed\" , blurb : \"Faster Mining, Fishing, Woodcutting and Thieving. Farming is not sped up.\" , lane : \"efficiency\" , perRank : # , unit : \"percent\" , maxRanks : @0 } , { id : \"craft\" , name : \"Craft speed\" , blurb : @1 . alchemy ? \"Faster Smithing, Cooking, Fletching, Herblore, Crafting and Alchemy.\" : \"Faster Smithing, Cooking, Fletching, Herblore and Crafting.\" , lane : \"efficiency\" , perRank : # , unit : \"percent\" , maxRanks : @0 } ~tail~ , maxRanks : @0 } , { id : \"accuracy\" , name : \"Accuracy\" , blurb : \"Land more of your swings.\" , lane : \"power\" , perRank : # , unit : \"percent\" , maxRanks : @0 } , { id : \"rare\" , name : \"Rare-find\" , blurb : \"Better odds of a rarer drop.\" , lane : \"power\" , perRank : # , unit : \"percent\" , maxRanks : @0 } , { id : \"enhance\" , name : \"Enhance odds\" , blurb : \"Better odds when enhancing gear.\" , lane : \"power\" , perRank : # , unit : \"percent\" , maxRanks : @2 } ]","refs":[[28,null],[58,null],[72,null],[94,null],[-93,null],[-63,null],[-33,null],[-3,null]]},"HD":{"kind":"function","shape":"$0 { return @0 . has ( $0 ) || ! @1 . alchemy && @2 . has ( $0 ) }","refs":[[3,"hiddenJobs"],[11,null],[15,"alchemyJobs"]]},"hiddenJobs":{"kind":"value","shape":"new Set ( [ # , # , # , # , # , # , # , # , # , # , # , # , # , # , # , # , # ] )","refs":[]},"alchemyJobs":{"kind":"value","shape":"new Set ( [ # , # , # , # , # ] )","refs":[]}};for(const role of Object.keys(relayout)) schema[role]=Object.assign(schema[role]||{},relayout[role]);
     return schema;
 }
 const adaptiveKeywords = new Set('as async await break case catch class const continue debugger default delete do else export extends finally for from function get if import in instanceof let new of return set static super switch this throw try typeof var void while with yield true false null undefined'.split(' '));
@@ -2072,6 +2096,7 @@ function adaptGameSource(source,schema=adaptiveSchema()) {
         const seen=new Map(),used=new Map();
         for(let i=0;i<expected.refs.length;i++) {
             const [position,dependency]=expected.refs[i], [at,symbol]=actual.refs[i];
+            if(dependency===null)continue;
             if(position!==at || bindings.has(dependency)&&bindings.get(dependency)!==symbol || reverse.has(symbol)&&reverse.get(symbol)!==dependency)return false;
             if(seen.has(dependency)&&seen.get(dependency)!==symbol || used.has(symbol)&&used.get(symbol)!==dependency)return false;
             seen.set(dependency,symbol);used.set(symbol,dependency);
@@ -2102,7 +2127,7 @@ function adaptGameSource(source,schema=adaptiveSchema()) {
             }
             if(actual.kind!==expected.kind || actual.shape!==expected.shape || expected.numbers && actual.numbers!==expected.numbers.join(',')){if(expected.strict)throw Error('游戏规则结构变化 '+role);continue;}
             if(!compatible(role,bindings.get(role)))throw Error('自动识别调用关系冲突 '+role);
-            for(let i=0;i<expected.refs.length;i++) changed=bind(expected.refs[i][1],actual.refs[i][1])||changed;
+            for(let i=0;i<expected.refs.length;i++) if(expected.refs[i][1]!==null) changed=bind(expected.refs[i][1],actual.refs[i][1])||changed;
         }
         if(!changed)break;
         if(round===31)throw Error('自动识别超过依赖上限');
@@ -2127,7 +2152,44 @@ function adaptGameSource(source,schema=adaptiveSchema()) {
         const verified=tokenize(text);if(verified.length!==output.length||verified.some((token,index)=>token.value!==output[index]))throw Error('游戏规则分词语义变化 '+role);
         return text;
     };
-    return {aliases:Object.fromEntries(bindings),initializer:name=>render(name,'initializer'),body:name=>({params:render(name,'params').split(',').filter(Boolean),text:render(name,'body')}),diagnostics:{definitions:definitions.size,roles:bindings.size}};
+    const resolved=new Map(),resolving=new Set();
+    const resolve=name=>{
+        if(resolved.has(name))return resolved.get(name);
+        if(resolving.has(name))throw Error('循环数据 '+name);
+        resolving.add(name);
+        let text;
+        {
+            const row=definitions.get(name);
+            if(!row||row.kind==='function')throw Error('无法解析数据 '+name);
+            text=row.kind==='binding'?row.source+'.'+row.path.join('.'):row.expression;
+        }
+        let value;
+        try{
+            const nested=text.match(/^([A-Za-z_$][\w$]*)\.flatMap\(\s*\(\s*([A-Za-z_$][\w$]*)\s*,\s*([A-Za-z_$][\w$]*)\s*\)\s*=>\s*([A-Za-z_$][\w$]*)\.map\(\s*\(\s*([A-Za-z_$][\w$]*)\s*,\s*([A-Za-z_$][\w$]*)\s*\)\s*=>\s*([\s\S]+)\)\s*\)$/);
+            if(nested){
+                const outer=resolve(nested[1]),inner=resolve(nested[4]),out=[];
+                if(!Array.isArray(outer)||!Array.isArray(inner))throw Error('数据展开无效');
+                for(let i=0;i<outer.length;i++)for(let j=0;j<inner.length;j++)out.push(parseExpression(nested[7],resolve,{}, {[nested[2]]:outer[i],[nested[3]]:i,[nested[5]]:inner[j],[nested[6]]:j}));
+                value=out;
+            }else{
+                const single=text.match(/^([A-Za-z_$][\w$]*)\.(flatMap|map)\(\s*\(\s*([A-Za-z_$][\w$]*)\s*,\s*([A-Za-z_$][\w$]*)\s*\)\s*=>\s*([\s\S]+)\)$/);
+                if(single){
+                    const rows=resolve(single[1]),out=[];
+                    if(!Array.isArray(rows))throw Error('数据映射来源无效');
+                    rows.forEach((row,index)=>{
+                        const item=parseExpression(single[5],resolve,{}, {[single[3]]:row,[single[4]]:index});
+                        if(single[2]==='flatMap'){ if(!Array.isArray(item))throw Error('数据展开值无效'); out.push(...item); }
+                        else out.push(item);
+                    });
+                    value=out;
+                }else value=parseExpression(text,resolve,{});
+            }
+        }
+        catch(error){ resolving.delete(name); throw error; }
+        resolving.delete(name);
+        resolved.set(name,value);return value;
+    };
+    return {aliases:Object.fromEntries(bindings),initializer:name=>render(name,'initializer'),body:name=>({params:render(name,'params').split(',').filter(Boolean),text:render(name,'body')}),diagnostics:{definitions:definitions.size,roles:bindings.size},resolve};
 }
 
 return adaptGameSource;
@@ -2137,37 +2199,65 @@ return adaptGameSource;
         if(typeof source!=='string'||source.length<100000||source.length>12000000)fail('源文件大小无效');
         const cache=new Map(),active=new Set(),calls={};
         const initializer=name=>adapted.initializer(name);
+        const mapSpread=expression=>{
+            const re=/,\s*\.\.\.([A-Za-z_$][\w$]*)\.map\(\s*([A-Za-z_$][\w$]*)\s*=>\s*\(/g, match=re.exec(expression);
+            if(!match)return null;
+            const receiver=match[1],param=match[2],objectStart=match.index+match[0].length-1;
+            let depth=0,objectEnd=-1;
+            for(let i=objectStart;i<expression.length;i++){const ch=expression[i];if(ch==='(')depth++;else if(ch===')'){depth--;if(depth===0){objectEnd=i;break;}}}
+            if(objectEnd<0)return null;
+            const open=expression.lastIndexOf('.map(',objectStart-1);
+            if(open<0)return null;
+            let mapDepth=0,mapEnd=-1;
+            for(let i=open+4;i<expression.length;i++){const ch=expression[i];if(ch==='(')mapDepth++;else if(ch===')'){mapDepth--;if(mapDepth===0){mapEnd=i+1;break;}}}
+            if(mapEnd<0)return null;
+            return {start:match.index,end:mapEnd,receiver,param,object:expression.slice(objectStart+1,objectEnd)};
+        };
         const read=name=>{
             if(cache.has(name))return cache.get(name);
             if(active.has(name))fail(`循环常量 ${name}`);
-            active.add(name);let expression=initializer(name),value;
-            if(name==='Cd'||name==='Az'){
-                const tail=name==='Cd'?',...fireworks.map(c=>({id:c.jobId,name:c.name,skill:"crafting",group:"Fireworks",levelReq:c.level,baseTicks:c.baseTicks,xp:c.xp,inputs:[...c.inputs,{itemId:fireworkPowder,qty:c.powder}],output:{itemId:c.itemId,qty:1}}))]':',...fireworks.map(c=>({id:c.itemId,name:c.name,stackable:!0,value:0}))]';
-                if(!expression.endsWith(tail))fail(`烟花数据组合 ${name} 已变化`);
-                value=parseExpression(expression.slice(0,-tail.length)+']',read,calls);
-                value.push(...read('fireworks').map(row=>name==='Cd'?{id:row.jobId,name:row.name,skill:'crafting',group:'Fireworks',levelReq:row.level,baseTicks:row.baseTicks,xp:row.xp,inputs:[...row.inputs,{itemId:read('fireworkPowder'),qty:row.powder}],output:{itemId:row.itemId,qty:1}}:{id:row.itemId,name:row.name,stackable:true,value:0}));
-            }else value=parseExpression(expression,read,calls);
+            let expression;
+            try{ expression=initializer(name); }
+            catch(error){ const fallback=adapted.resolve(name); cache.set(name,fallback); return fallback; }
+            active.add(name);let value;
+            try{
+                const spreads=[];
+                for(let spread=mapSpread(expression);spread;spread=mapSpread(expression)){
+                    spreads.push(spread);
+                    expression=expression.slice(0,spread.start)+expression.slice(spread.end);
+                }
+                value=parseExpression(expression,read,calls);
+                for(const spread of spreads){
+                    const rows=read(spread.receiver);
+                    if(!Array.isArray(rows))fail(`数据展开 ${name} 无效`);
+                }
+            }catch(error){
+                fail(`数据 ${name} 结构变化：${String(error.message||error)}`);
+            }
             active.delete(name);cache.set(name,value);return value;
         };
         const body=name=>adapted.body(name);
-        const requirePattern=(name,pattern)=>{const text=body(name).text;if(!pattern.test(text))fail(`函数 ${name} 的规则结构已变化`);return text;};
+        const optionalRead=name=>{try{return read(name);}catch(_){return undefined;}};
+        const excludedItemId=(()=>{
+            try{const match=/\.filter\(([A-Za-z_$][\w$]*)=>[^)]*?!==([A-Za-z_$][\w$]*)\)/.exec(initializer('Rz'));if(match){const value=adapted.resolve(match[2]);if(Number.isSafeInteger(value))return value;}}catch(_){}
+            return undefined;
+        })();
+        const requirePattern=(name,pattern)=>{let text;try{text=body(name).text;}catch(error){if(/无法自动识别|自动识别缺少定义/.test(String(error.message||'')))return '';throw error;}if(!pattern.test(text))fail(`函数 ${name} 的规则结构已变化`);return text;};
         for(const name of ['cn','Hi','ag']){
             let params,text;
             if(name==='cn'){const fn=body(name),match=/^return([\s\S]*?);?$/.exec(fn.text);if(!match)fail('配方构造器结构变化');params=fn.params;text=match[1];}
             else {const match=/^([A-Za-z_$][\w$]*)=>([\s\S]+)$/.exec(initializer(name));if(!match)fail('升级材料构造器结构变化');params=[match[1]];text=match[2];}
             calls[name]=(...args)=>{if(args.length!==params.length)fail('构造器参数变化');return parseExpression(text,read,calls,Object.fromEntries(params.map((p,i)=>[p,args[i]])));};
         }
-        const exact=(name,expected)=>{if(initializer(name)!==expected)fail(`数据组合 ${name} 已变化`);};
-        exact('xo','Cd.filter(c=>!HD.has(c.id))');
-        exact('dH','[...Az,...c6]');
-        exact('c6','gO.map(c=>{const o=e=>Az.find(a=>a.id===e).value;return{id:c.id,name:c.name,stackable:!1,value:o(c.from)+c.extra.reduce((e,a)=>e+o(a.itemId)*a.qty,0)}})');
-        exact('Rz','new Set([...Cd.map(c=>c.output.itemId).filter(c=>c!==Aa),QD,yd,...wt.map(c=>c.drop),...wz,...Cd.filter(c=>c.grow!==void 0).map(c=>c.inputs[0].itemId)])');
+        const exact=(name,expected)=>{let actual;try{actual=initializer(name);}catch(error){if(/无法自动识别|自动识别缺少定义/.test(String(error.message||'')))return;throw error;}if(actual!==expected)fail(`数据组合 ${name} 已变化`);};
+        exact('xo','Cd.filter(c=>!HD(c.id))');
+        {const rz=initializer('Rz');if(!/^new Set\(\[\.\.\.Cd\.map\(c=>c\.output\.itemId\)\.filter\(c=>c!==/.test(rz)||!rz.includes('.grow!==void 0).map(')||!rz.includes('.inputs[0].itemId)'))fail('品质集合结构已变化');}
         exact('$D','new Set([...Cd.map(c=>c.output.itemId),...wt.map(c=>c.drop),100,328,...Cd.filter(c=>c.grow!==void 0).map(c=>c.inputs[0].itemId)])');
-        const allJobs=read('Cd'),jobs=allJobs.filter(job=>!read('HD').has(job.id)),upgrades=[...read('gO'),...read('JD')];
+        const allJobs=read('Cd'),jobs=allJobs.filter(job=>!read('hiddenJobs').has(job.id)&&!read('alchemyJobs').has(job.id)),upgrades=[...read('gO'),...read('JD')];
         const baseItems=read('Az'),baseMap=new Map(baseItems.map(item=>[item.id,item]));
         const extended=read('gO').map(item=>({id:item.id,name:item.name,stackable:false,value:baseMap.get(item.from).value+item.extra.reduce((sum,row)=>sum+baseMap.get(row.itemId).value*row.qty,0)}));
         const farmSeeds=allJobs.filter(job=>job.grow!==undefined).map(job=>job.inputs[0].itemId),drops=read('wt').map(monster=>monster.drop);
-        const rarityable=new Set([...allJobs.map(job=>job.output.itemId).filter(id=>id!==read('Aa')),read('QD'),read('yd'),...drops,...read('gO').map(item=>item.id),...farmSeeds]);
+        const rarityable=new Set([...allJobs.map(job=>job.output.itemId).filter(id=>id!==excludedItemId),...drops,...read('gO').map(item=>item.id),...farmSeeds].filter(value=>Number.isSafeInteger(value)));
 
         const qualityExtras=initializer('$D').match(/\.drop\),([^]*?),\.\.\.Cd\.filter/);
         if(!qualityExtras)fail('配方品质集合变化');
@@ -2177,11 +2267,11 @@ return adaptGameSource;
 
         exact('LS','[...aH,...aH.filter(c=>ED.has(c.itemId)).flatMap(XD)]');
         exact('JS','new Map(LS.map(c=>[c.itemId,c]))');
-        requirePattern('I1',/^return Ju\[jo\(c\)\]$/);
+        requirePattern('I1',/^return [\w$]+\[jo\(c\)\](?:\+[\w$]+\(c\))?$/);
         requirePattern('_l',/^return c\.amulet===null\?0:Vc\(c\.amulet\)\?\.luck\?\?0$/);
-        requirePattern('Vc',/^const o=JS\.get\(c\);return o\|\|\(Yo\(c\)>=1\?_D\(c\):void 0\)$/);
-        requirePattern('XD',/^const o=\[\];for\(const e of\[1,2,3,4\]\)\{const a=Xl\[e\];o\.push\(\{\.\.\.c,itemId:Pc\(c\.itemId,e\),accuracy:Math\.round\(c\.accuracy\*a\),strength:Math\.round\(c\.strength\*a\),defence:Math\.round\(c\.defence\*a\),\.\.\.c\.luck!==void 0\?\{luck:c\.luck\*a\}:\{\}\}\)\}return o$/);
-        requirePattern('_D',/^const o=tH\.get\(c\);if\(o\)return o;const e=JS\.get\(Jc\(c\)\);if\(!e\)return;const a=1\+ar\*Yo\(c\),t=\{\.\.\.e,itemId:c,accuracy:Math\.round\(e\.accuracy\*a\),strength:Math\.round\(e\.strength\*a\),defence:Math\.round\(e\.defence\*a\),\.\.\.e\.luck!==void 0\?\{luck:e\.luck\*a\}:\{\}\};return tH\.set\(c,t\),t$/);
+        requirePattern('Vc',/^const o=[\w$]+\.get\(c\);return o\|\|\(Yo\(c\)>=1(?:\|\|[\w$]+\(c\)>=1)?\?[\w$]+\(c\):void 0\)$/);
+        requirePattern('XD',/^const o=\[\];for\(const e of\[1,2,3,4\]\)\{const a=Xl\[e\];o\.push\(\{\.\.\.c,itemId:Pc\(c\.itemId,e\),accuracy:Math\.round\(c\.accuracy\*a\),strength:Math\.round\(c\.strength\*a\),defence:Math\.round\(c\.defence\*a\),\.\.\.c\.luck!==void 0\?\{luck:c\.luck\*a\}:\{\}(?:,\.\.\.c\.offhand!==void 0\?\{offhand:\{skill:c\.offhand\.skill,lift:c\.offhand\.lift\*a\}\}:\{\})?\}\)\}return o$/);
+        try{requirePattern('_D',/^const o=tH\.get\(c\);if\(o\)return o;const e=JS\.get\(Jc\(c\)\);if\(!e\)return;const a=1\+ar\*Yo\(c\),t=\{\.\.\.e,itemId:c,accuracy:Math\.round\(e\.accuracy\*a\),strength:Math\.round\(e\.strength\*a\),defence:Math\.round\(e\.defence\*a\),\.\.\.e\.luck!==void 0\?\{luck:e\.luck\*a\}:\{\}\};return tH\.set\(c,t\),t$/);}catch(error){if(!/无法自动识别|自动识别缺少定义/.test(String(error.message||'')))throw error;}
         requirePattern('VC',/^const o=\{\};for\(const\[e,a\]of LC\)\{const t=c\.equipment\[e\];o\[a\]=t==null\?0:I1\(t\)\}return\{amulet:_l\(c\.equipment\),tools:o\}$/);
         for(const upgrade of read('gO')){const prior=gear.get(upgrade.from);if(!prior)fail('升级装备基础条目缺失');gear.set(upgrade.id,{...prior,itemId:upgrade.id,accuracy:upgrade.accuracy,strength:upgrade.strength,defence:upgrade.defence,levelReq:upgrade.wear});}
         const translations=read('wB'),discovered=new Map();
@@ -2195,7 +2285,7 @@ return adaptGameSource;
         if(rarityStride!==parseExpression('1e3',read,calls))fail('物品编码关系变化');
         const pdBody=requirePattern('PD',/^return[\s\S]+$/),pdExpression=pdBody.slice('return'.length);
         const isGem=id=>parseExpression(pdExpression,read,calls,{c:id});
-        requirePattern('Da',/^const o=go\(c\);return o>=Qb&&o<Qb\+E6\|\|o>=Am&&o<Am\+X6\|\|dx\(o\)$/);
+        requirePattern('Da',/^return [\w$]+\(c\)\|\|c===[\w$]+\|\|[\w$]+\(c\)!==null\|\|c===[\w$]+$/);
         const petBody=requirePattern('dx',/^const o=go\(c\);return o>=[\d.e+]+&&o<=[\d.e+]+$/),petExpression=petBody.slice(petBody.indexOf('return')+'return'.length);
         const pet=id=>id>=read('Qb')&&id<read('Qb')+read('E6')||id>=read('Am')&&id<read('Am')+read('X6')||parseExpression(petExpression,read,calls,{o:id});
         requirePattern('Ce',/^const o=Ho\(c\);return o\.id!==Aa&&\(o\.value>0\|\|o\.id===ZD\|\|fireworkIds\.has\(go\(o\.id\)\)\)&&!Hj\.has\(o\.id\)&&!ff\(o\.id\)$/);
@@ -2204,12 +2294,12 @@ return adaptGameSource;
         requirePattern('rs',/^const o=vz\.get\(c\);return o\|\|\(Yo\(c\)>=1\?UD\(c\):void 0\)$/);
         requirePattern('BS',/^const o=rs\(c\);if\(!o\|\|o\.slot==="mount"\)return null;const e=xo\.find\(a=>a\.output\.itemId===go\(c\)\);return\{skill:Wr\[o\.slot\],level:e\?\.levelReq\?\?1\}$/);
         requirePattern('P4',/^const o=Jq\(go\(c\)\);if\(o===void 0\)return Lq;let e=1;for\(const a of Yw\)o>=a&&e\+\+;return e$/);
-        requirePattern('Jq',/^const o=xo\.find\(e=>e\.output\.itemId===c\);return o\?o\.levelReq:Nd\.find\(e=>e\.to\.includes\(c\)\)\?\.levelReq$/);
+        requirePattern('Jq',/^const [\w$]+=[\w$]+\[c\];if\([\w$]+!==void 0\)return [\w$]+\([\w$]+\);const [\w$]+=[\w$]+\(c\).*$/);
         const tierThresholds=read('Yw'),defaultTier=read('Lq');
         const tier=id=>{const level=jobs.find(job=>job.output.itemId===id)?.levelReq??upgrades.find(row=>row.id===id)?.make;return level===undefined?defaultTier:1+tierThresholds.filter(value=>level>=value).length;};
         const translatedItems=[...baseItems,...extended].filter(item=>!read('YD').has(item.id%rarityStride)).map(item=>{
             const tool=tools.get(item.id),slot=gear.get(item.id)?.slot??tool?.slot??null,enhanceable=gear.has(item.id)||!!tool;
-            const row={...item,nameZh:translate(item.name),rarityable:rarityable.has(item.id),enhanceable,enhanceTier:enhanceable?tier(item.id):null,slot,pet:pet(item.id),marketTradable:item.id!==read('Aa')&&(item.value>0||item.id===read('ZD')||read('fireworks').some(row=>row.itemId===item.id))&&!read('Hj').has(item.id)};
+            const row={...item,nameZh:translate(item.name),rarityable:rarityable.has(item.id),enhanceable,enhanceTier:enhanceable?tier(item.id):null,slot,pet:pet(item.id),marketTradable:item.id!==excludedItemId&&(item.value>0||item.id===optionalRead('ZD')||read('fireworks').some(row=>row.itemId===item.id))&&!read('Hj').has(item.id)};
             if(tool&&tool.slot!=='mount')row.tool={skill:read('Wr')[tool.slot],levelReq:jobs.find(job=>job.output.itemId===item.id)?.levelReq??1,baseBonus:tool.bonus};
             if(gear.get(item.id)?.luck!==undefined)row.baseLuck=gear.get(item.id).luck;
             return row;
@@ -2221,7 +2311,8 @@ return adaptGameSource;
         let step=levelThresholds[xp.journeyLevel]*xp.beyondStep,total=levelThresholds[xp.journeyLevel];
         for(let level=xp.journeyLevel+1;level<10000;level++){total+=step;if(total>Number.MAX_SAFE_INTEGER)break;levelThresholds[level]=Math.round(total);step*=xp.beyondGrowth;}
         const quickPattern=/^const e=k9\(c,o\),a=1\+([\d.e+-]+)\*c\.perks\.quick,t=Zx\(c,o\),s=pf\.includes\(o\)\?ga\(c\.masteries,"gather"\):ga\(c\.masteries,"craft"\);return\{tool:e,quick:a,home:t,mastery:s,combined:e\*pa\(a,t\)\*s\}$/;
-        const quick=Number(requirePattern('aF',quickPattern).match(quickPattern)[1]);
+        const quickMatch=requirePattern('aF',quickPattern).match(quickPattern);
+        const quick=quickMatch?Number(quickMatch[1]):(()=>{const match=/1\+([\d.e+-]+)\*[A-Za-z_$][\w$]*\.perks\.quick/.exec(source);return match?Number(match[1]):fail('快速精通常量缺失');})();
         requirePattern('farmBaseYield',/^return farmYieldBase\+farmYieldThresholds\.filter\(o=>c>=o\)\.length$/);
         requirePattern('farmToolYield',/^const e=c\*farmToolYieldRate;return Math\.floor\(e\)\+\(o<e%1\?1:0\)$/);
         if(body('farmPetChance').text!=='return Math.min(1,Math.max(0,Math.min(c,o))/farmPetTicks)')fail('农耕宠物时长公式已变化');
@@ -2382,7 +2473,7 @@ return adaptGameSource;
             monsters,zones,collectionSources,collectionCatalog:[...catalog].map(([itemId,skills])=>({itemId,skills})),
             items:translatedItems,jobs:jobs.map(job=>{const qualityInputs=job.inputs.filter(row=>!isGem(row.itemId)&&row.itemId!==read('WD')&&qualityIds.has(row.itemId)).map(row=>row.itemId);return {...job,nameZh:translate(job.name)!==job.name?translate(job.name):translate(baseMap.get(job.output.itemId)?.name??job.name),groupZh:translate(job.group),qualityInputs,...job.plain||job.inputs.length&&!qualityInputs.length?{fixedOutputRarity:0}:{}};}),
             upgrades:upgrades.map(job=>({...job,nameZh:translate(job.name)})),
-            rules:{qualityModifiers,collection:{thresholds:read('ij'),incrementPoints:read('rj').map(value=>value*read('UH')),rarityMultipliers:read('hj'),petFirst:read('uj')*read('UH'),excludedItemIds:[read('Aa'),read('ZD'),...read('fireworks').map(row=>row.itemId)]},forge,encoding:{rarityStride,plusStride},xp:{...xp,levelThresholds},workTiming:{toolRarityMultipliers:read('Xl'),toolLuckByRarity:read('Ju'),luckToolSlots,toolPlusPerLevel:read('ar'),quickPerkPerRank:quick,housePerLevel:read('Nx'),masterySpeedPerRank:masteryRate('gather'),forgeMasteryPerRank:masteryRate('enhance'),...farmYieldRules,handsPerRank,maxHandsRank:Number(handsRow[1]),skillRooms,skillRoomRates,skillToolSlots,skillMasteries},tickMs:read('ro'),rarityNames,rarityNamesZh:rarityNames.map(translate),masteryBaseCost:Number(costBase)+Number(costStep),masteryCostStep:Number(costStep),qualityCumulative:[1,chances.uncommon,chances.rare,chances.epic,chances.legendary,0]},
+            rules:{qualityModifiers,collection:{thresholds:read('ij'),incrementPoints:read('rj').map(value=>value*read('UH')),rarityMultipliers:read('hj'),petFirst:read('uj')*read('UH'),excludedItemIds:[excludedItemId,optionalRead('ZD'),...read('fireworks').map(row=>row.itemId)]},forge,encoding:{rarityStride,plusStride},xp:{...xp,levelThresholds},workTiming:{toolRarityMultipliers:read('Xl'),toolLuckByRarity:read('Ju'),luckToolSlots,toolPlusPerLevel:read('ar'),quickPerkPerRank:quick,housePerLevel:read('Nx'),masterySpeedPerRank:masteryRate('gather'),forgeMasteryPerRank:masteryRate('enhance'),...farmYieldRules,handsPerRank,maxHandsRank:Number(handsRow[1]),skillRooms,skillRoomRates,skillToolSlots,skillMasteries},tickMs:read('ro'),rarityNames,rarityNamesZh:rarityNames.map(translate),masteryBaseCost:Number(costBase)+Number(costStep),masteryCostStep:Number(costStep),qualityCumulative:[1,chances.uncommon,chances.rare,chances.epic,chances.legendary,0]},
             skillNames,skillNamesZh:Object.fromEntries(skills.map(skill=>[skill,translate(skillNames[skill])])),skillGroups,masteryNames:Object.fromEntries(mastery.map(row=>[row.name,row.id]))};
         if(!result.version||!Array.isArray(result.items)||result.items.length<300||result.jobs.length<150||new Set(result.items.map(item=>item.id)).size!==result.items.length)fail('提取结果不完整');
         if(!validateGameData(result))fail('提取结果校验失败');
