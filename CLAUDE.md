@@ -21,6 +21,10 @@ Deep Vein Idle（DVI）的油猴单文件插件，游戏数据全部在运行时
 ## 数据同步机制
 
 - 指纹算法是 FNV-1a：`长度:8位十六进制`，与插件内 `sourceFingerprint` 一致，用于判断 bundle 是否变化。
+- 适配器面向 1.0.1228：`adaptiveSchema` 内含该版本的 R9 变体、`relayout` 结构补丁与 `pin` 常驻绑定；`reshaped` 角色跳过旧文本校验。
+- 提取器支持通用表达式求值（成员/下标/三目/typeof/void/Object.freeze、filter/map/flatMap、数组内 `...X.map(...)` 展开）与未绑定角色回退。
+- 特性开关（如 `ALCHEMY`）按关闭处理；alchemy 技能与其物品、工具不进入数据。
+- 炼制（forge）模型 1228 引入 essence 与新公式，加载器暂以占位规则降级，等核心重做后替换。
 - 插件只用实时数据：bundle 下载后现场解析，成功结果按「url + 指纹」写入 sessionStorage；同标签页刷新直接复用。
 - 插件空闲时每 5 分钟重取首页 HTML，解析出新的入口 bundle 地址；与当前 bundle 不同就自动下载重新解析，无需刷新页面。
 - 解析失败没有兜底，面板显示失败原因和重试按钮，需等插件发布新版解析规则。
