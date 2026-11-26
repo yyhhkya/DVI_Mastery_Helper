@@ -452,17 +452,19 @@ const module = { exports: {} };
     function scheduledWork(orders) {
         if (!orders?.length) return null;
         const jobs = new Map();
+        const empty = () => ({count:0,running:false,batches:0,limits:[]});
         const add = (summary, order) => {
             summary.count++;
             summary.running ||= !!order.running;
             summary.batches += number(order.limit);
+            if (summary.limits.length < 64) summary.limits.push(order.limit === null || order.limit === undefined ? null : number(order.limit));
         };
         for (const order of orders || []) {
             if (order.kind === 'combat' || order.reservationOnly) continue;
-            if (!jobs.has(order.jobId)) jobs.set(order.jobId,{all:{count:0,running:false,batches:0},unknownQuality:{count:0,running:false,batches:0},rarities:new Map()});
+            if (!jobs.has(order.jobId)) jobs.set(order.jobId,{all:empty(),unknownQuality:empty(),rarities:new Map()});
             const job = jobs.get(order.jobId);
             if (order.best || order.rarity === null) { add(job.unknownQuality,order); continue; }
-            if (!job.rarities.has(order.rarity)) job.rarities.set(order.rarity,{count:0,running:false,batches:0});
+            if (!job.rarities.has(order.rarity)) job.rarities.set(order.rarity,empty());
             add(job.all,order);
             add(job.rarities.get(order.rarity),order);
         }
@@ -886,10 +888,20 @@ const module = { exports: {} };
             const scheduled = work && (inputs.length === 0 || source?.sourceType === 'pet' ? work.all : work.rarities.get(rarity));
             task.queueQualityUnknown = !scheduled?.count && !!work?.unknownQuality?.count;
             const status = task.queueQualityUnknown ? work.unknownQuality : scheduled;
-            task.relatedWork = randomOutput && rarity > 0 && !!scheduled?.count || task.queueQualityUnknown;
-            task.queued = !!scheduled?.count && !task.relatedWork;
-            task.queueStatus = status?.running ? 'running' : status?.count ? 'queued' : null;
-            task.queuedBatches = status?.batches || 0;
+            const queueTargets = options.autoQueue !== false || !status?.count ? null : new Set();
+            if (queueTargets) for (const limit of status.limits || []) {
+                if (limit === null || limit === undefined) { queueTargets.add(next.target); continue; }
+                for (const threshold of rule.thresholds) {
+                    if (threshold <= current) continue;
+                    const rowBatches = Math.ceil((threshold-current)/job.output.qty);
+                    if (limit === rowBatches || outputChance > 0 && Math.ceil(rowBatches/outputChance) === limit) { queueTargets.add(threshold); break; }
+                }
+            }
+            const queueMatched = !queueTargets || (queueTargets.size ? queueTargets.has(milestone.target) : milestone.target === next.target);
+            task.relatedWork = queueMatched && (randomOutput && rarity > 0 && !!scheduled?.count || task.queueQualityUnknown);
+            task.queued = queueMatched && !!scheduled?.count && !task.relatedWork;
+            task.queueStatus = queueMatched && status ? status.running ? 'running' : status.count ? 'queued' : null : null;
+            task.queuedBatches = queueMatched ? status?.batches || 0 : 0;
             if (upgrade) { task.recipeId = upgrade.recipe; task.predecessorItemId = encodeItem(upgrade.from, rarity, 0, data); }
             return task;
         };
@@ -903,7 +915,7 @@ const module = { exports: {} };
             const candidate = build({target:threshold,remaining:threshold-current});
             if (!candidate) continue;
             if (collect) {
-                if (task.queued || task.relatedWork) { candidate.queued = false; candidate.relatedWork = true; }
+                if (options.autoQueue !== false && (task.queued || task.relatedWork)) { candidate.queued = false; candidate.relatedWork = true; }
                 collect(candidate); continue;
             }
             const ready = row => !missingMarketStock(row.materials,options.prices) && row.materials.every(material=>!material.missing || material.marketTradable && !character.ironman);
@@ -2524,7 +2536,7 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
     const OPINIONS_API = 'https://papiyas.chat/api/dvi-opinions';
     const PRESENCE_KEY = 'dvi.mastery.presence-key.v1';
     const routePriorities = [['default','选择优先模式','使用插件本身的推荐逻辑'],['inventory','库存优先','包里和仓库已备齐全部所需材料的任务优先'],['cost','成本优先','每点成本低的任务优先'],['quality','品质优先','普通 → 罕见 → 稀有 → 史诗 → 传说'],['time','耗时优先','预计总耗时短的任务优先'],['points','低点优先','单个任务可获得的精通点少的优先'],['high-points','高点优先','单个任务可获得的精通点多的优先'],['name','名称优先','按物品名称排序，同一物品按品质、强化等级']];
-    const defaults = { x:20, y:85, docked:true, collapsed:false, autoNavigate:true, materialPriceSort:true, routePriority:'default', sound:false, showLocked:false, hiddenTasks:[], targetMin:0, targetMax:0 };
+    const defaults = { x:20, y:85, docked:true, collapsed:false, autoNavigate:true, materialPriceSort:true, routePriority:'default', sound:false, showLocked:false, hiddenTasks:[], targetMin:0, targetMax:0, autoQueue:true };
     let prefs = { ...defaults, skill:'all', category:'all', rarity:'all' };
     try {
         const saved = JSON.parse(localStorage.getItem(PREF) || '{}');
@@ -3101,12 +3113,12 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
         planning = true; planDeferred = false;
         let computeMs = 0;
         const steps = (function* () {
-            const materialPriceSort = prefs.materialPriceSort;
-            if (!planSource || planSource.signature !== sourceSignature || planSource.prices !== sourcePrices || planSource.materialPriceSort !== materialPriceSort) {
-                const result = yield* CORE.planTaskSteps(person, DATA, { includeForge:true, allMilestones:true, sortTasks:false, prices:sourcePrices, materialCostSort:materialPriceSort, requireMaterialQuotes:materialPriceSort, keepUnquoted:true });
+            const materialPriceSort = prefs.materialPriceSort, autoQueue = prefs.autoQueue !== false;
+            if (!planSource || planSource.signature !== sourceSignature || planSource.prices !== sourcePrices || planSource.materialPriceSort !== materialPriceSort || planSource.autoQueue !== autoQueue) {
+                const result = yield* CORE.planTaskSteps(person, DATA, { includeForge:true, allMilestones:true, sortTasks:false, prices:sourcePrices, materialCostSort:materialPriceSort, requireMaterialQuotes:materialPriceSort, keepUnquoted:true, autoQueue });
                 if (!result.summary || !Array.isArray(result.tasks)) throw new Error('任务数据无效');
                 if (!current()) throw new DOMException('计算状态已变化','AbortError');
-                planSource = {signature:sourceSignature,prices:sourcePrices,materialPriceSort,result};
+                planSource = {signature:sourceSignature,prices:sourcePrices,materialPriceSort,autoQueue,result};
             }
             const sourcePlan = planSource, reusableRoutes = routeSource?.plan === sourcePlan && routeSource.coins === person.coins && routeSource.monitor === monitorSaved;
             const nextPlan = {tasks:sourcePlan.result.tasks.slice(),summary:{...sourcePlan.result.summary}};
@@ -3851,7 +3863,7 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
         const t = active, action = t.kind === 'upgrade' ? '打开技能' : t.kind === 'forge' ? '去强化' : `去${taskLabel(t)}`;
         return `<div class="actions task-actions">${complete ? '<button class="primary" data-action="next">下一项 →</button>' : `${queuedWork(t) ? '<button class="primary" data-action="back-list">返回列表</button>' : `<button class="primary" data-action="craft" ${t.locked || t.routeUnsupported || !prefs.autoNavigate ? 'disabled' : ''} title="${prefs.autoNavigate ? '' : '自动跳转已关闭'}">${esc(action)}</button>`}<button data-action="sync" ${!live ? 'disabled' : ''}>刷新进度</button>`}<button data-action="skip">跳过</button></div>`;
     }
-    const settingControls = [['auto-navigate','autoNavigate','自动跳转'],['price-sort','materialPriceSort','制造性价比排序'],['sound','sound','完成提示音'],['locked','showLocked','显示未解锁任务']];
+    const settingControls = [['auto-navigate','autoNavigate','自动跳转'],['auto-queue','autoQueue','自动排队同类任务'],['price-sort','materialPriceSort','制造性价比排序'],['sound','sound','完成提示音'],['locked','showLocked','显示未解锁任务']];
     const settingKeys = Object.fromEntries(settingControls.map(([action,key]) => [action,key]));
     function statsHTML(className) {
         if (!catalogVerified) return '';
@@ -4236,9 +4248,9 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
             if (key) {
                 prefs[key] = el.checked;
                 if (key === 'autoNavigate') { navigationToken++; preparedEndless = null; }
-                if (['materialPriceSort','showLocked'].includes(key)) resetRouteViews();
+                if (['materialPriceSort','showLocked','autoQueue'].includes(key)) resetRouteViews();
                 savePrefs();
-                if (key === 'materialPriceSort') replan(false,false,true);
+                if (key === 'materialPriceSort' || key === 'autoQueue') replan(false,false,true);
                 else render();
             }
         });
