@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [DVI]精通助手
 // @namespace    https://deepveinidle.com/
-// @version      1.2.3
+// @version      1.2.4
 // @author       SHIIN, Yy
 // @description  精通点快捷助手
 // @match        https://deepveinidle.com/*
@@ -19,7 +19,7 @@
 // 许可全文：https://creativecommons.org/licenses/by-nc-sa/4.0/
 (function () {
 "use strict";
-const PLUGIN_VERSION = '1.2.3';
+const PLUGIN_VERSION = '1.2.4';
 // 本分支不跟随原作者脚本自动更新；发布到自己的 Greasyfork 后再改为 true 并替换为对应脚本 ID
 const PLUGIN_SELF_UPDATE = false;
 const module = { exports: {} };
@@ -2075,7 +2075,7 @@ function adaptiveDescription(row,definitions,limit=0) {
 }
 function adaptGameSource(source,schema=adaptiveSchema()) {
     const definitions=indexTopLevel(source),candidates=new Map(),descriptions=new Map(),bindings=new Map(),reverse=new Map(),links=new Map();
-    for(const [role,row] of Object.entries(schema)) if(row.pin&&definitions.has(row.pin)&&!bindings.has(role)){bindings.set(role,row.pin);if(!reverse.has(row.pin))reverse.set(row.pin,role);}
+    for(const [role,row] of Object.entries(schema)) if(row.pin&&definitions.has(row.pin)&&!bindings.has(role)&&(definitions.get(row.pin).kind==='function')===(row.kind==='function')){bindings.set(role,row.pin);if(!reverse.has(row.pin))reverse.set(row.pin,role);}
     let schemaEntries=Object.entries(schema);
     const dictionaryKeys=row=>{
         if(!row.expression?.startsWith('{'))return null;
@@ -2138,7 +2138,7 @@ function adaptGameSource(source,schema=adaptiveSchema()) {
         }
         return true;
     };
-    for(let round=0;round<32;round++) {
+    const bindRounds=()=>{for(let round=0;round<32;round++) {
         let changed=false;
         for(const [role,expected] of schemaEntries) {
             if(expected.dictionary)continue;
@@ -2166,7 +2166,66 @@ function adaptGameSource(source,schema=adaptiveSchema()) {
         }
         if(!changed)break;
         if(round===31)throw Error('自动识别超过依赖上限');
+    }};
+    bindRounds();
+    const literalArray=name=>{
+        const text=definitions.get(name)?.expression;
+        if(typeof text!=='string'||!/^\[\s*[\d.eE+,\-\s]*\]$/.test(text))return null;
+        try{const normalized=text.replace(/\s+/g,'').replace(/(^|[,\[])\.(\d)/g,'$10.$2').replace(/(\d)\.(?=[,\]])/g,'$1');const value=JSON.parse(normalized);return Array.isArray(value)&&value.length&&value.every(item=>typeof item==='number'&&Number.isFinite(item))?value:null;}catch(_){return null;}
+    };
+    const literalNumber=name=>{
+        const text=String(definitions.get(name)?.expression??'').replace(/\s+/g,'');
+        if(!/^\d+(?:\.\d+)?(?:e[+-]?\d+)?(?:[*/]\d+(?:\.\d+)?(?:e[+-]?\d+)?)*$/i.test(text))return null;
+        const parts=text.split(/([*/])/);let value=Number(parts[0]);
+        for(let i=1;i<parts.length;i+=2){const operand=Number(parts[i+1]);if(!Number.isFinite(operand)||parts[i]==='/'&&!operand)return null;value=parts[i]==='*'?value*operand:value/operand;}
+        return Number.isFinite(value)?value:null;
+    };
+    const relocate=(role,name,test)=>{
+        if(!name||!definitions.has(name)||test&&!test(name))return false;
+        const prior=bindings.get(role);
+        if(prior===name)return true;
+        if(reverse.has(name)&&reverse.get(name)!==role){const other=reverse.get(name);bindings.delete(other);reverse.delete(name);}
+        if(prior&&reverse.get(prior)===role)reverse.delete(prior);
+        bindings.set(role,name);reverse.set(name,role);return true;
+    };
+    {
+        const rarityCount=(literalArray(bindings.get('Se'))||[]).length||5;
+        const petPoints=/===0\?([A-Za-z_$][\w$]*)\*([A-Za-z_$][\w$]*):0/.exec(source);
+        if(petPoints){relocate('uj',petPoints[1],name=>literalNumber(name)>0);relocate('UH',petPoints[2],name=>literalNumber(name)>0);}
+        const points=/const ([A-Za-z_$][\w$]*)=([A-Za-z_$][\w$]*)\[[A-Za-z_$][\w$]*\];return \1===void 0\?0:\1\*([A-Za-z_$][\w$]*)\[[A-Za-z_$][\w$]*\]\*([A-Za-z_$][\w$]*)/.exec(source);
+        if(points){relocate('rj',points[2],name=>!!literalArray(name));relocate('hj',points[3],name=>!!literalArray(name));relocate('UH',points[4],name=>literalNumber(name)>0);}
+        const thresholdSource=bindings.get('rj'),thresholdRows=thresholdSource&&literalArray(thresholdSource);
+        if(thresholdRows){
+            const before=new RegExp('([A-Za-z_$][\\w$]*)\\s*=\\s*\\[[^\\[\\]]{1,600}\\]\\s*,\\s*'+escape(thresholdSource)+'\\s*=').exec(source);
+            const after=new RegExp(escape(thresholdSource)+'\\s*=\\s*\\[[^\\[\\]]{1,600}\\]\\s*,\\s*([A-Za-z_$][\\w$]*)\\s*=\\s*\\[').exec(source);
+            for(const name of [before?.[1],after?.[1]]){
+                const rows=name&&literalArray(name);
+                if(rows&&rows.length===thresholdRows.length&&rows.every((value,index)=>Number.isInteger(value)&&value>0&&(!index||value>rows[index-1]))){relocate('ij',name);break;}
+            }
+        }
+        for(const [name,row] of definitions){
+            const match=/^new Set\(\[([\d,\s]+)\]\)$/.exec(row.expression||'');
+            if(!match)continue;
+            const ids=match[1].split(',').map(Number);
+            if(ids.length<=6&&ids.includes(200)&&ids.includes(70)&&relocate('Cdo',name))break;
+        }
+        const luck=/return ([A-Za-z_$][\w$]*)\[[A-Za-z_$][\w$]*\([A-Za-z_$][\w$]*\)\]\+[A-Za-z_$][\w$]*\(/.exec(source);
+        if(luck){const rows=literalArray(luck[1]);if(rows&&rows.length===rarityCount)relocate('Ju',luck[1]);}
+        const petChances=new Set();
+        for(const [name,row] of definitions){
+            if(row.kind!=='function'||!/kind:"pet"/.test(row.body||''))continue;
+            for(const [,symbol] of describe(name,'function').refs){const value=literalNumber(symbol);if(value!==null&&value>0&&value<1e-4)petChances.add(symbol);}
+        }
+        if(petChances.size===1)relocate('Ym',[...petChances][0]);
+        for(const [name,row] of definitions){
+            const expression=row.expression||'';
+            if(!expression||expression.startsWith('{')||!expression.includes('.statPerPlus:')||literalNumber(name)!==null)continue;
+            if(relocate('ar',name))break;
+        }
+        const powder=/\{\s*id\s*:\s*([A-Za-z_$][\w$]*)\s*,\s*name\s*:\s*"Firework powder"/.exec(source);
+        if(powder)relocate('fireworkPowder',powder[1]);
     }
+    bindRounds();
     const render=(role,part)=>{
         const name=bindings.get(role),expected=schema[role],row=rowFor(name,expected.kind);
         if(!row)throw Error('无法自动识别游戏数据 '+role);
