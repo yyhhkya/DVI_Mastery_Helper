@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [DVI]精通助手
 // @namespace    https://deepveinidle.com/
-// @version      1.2.8
+// @version      1.2.9
 // @author       SHIIN, Yy
 // @description  精通点快捷助手
 // @match        https://deepveinidle.com/*
@@ -19,7 +19,7 @@
 // 许可全文：https://creativecommons.org/licenses/by-nc-sa/4.0/
 (function () {
 "use strict";
-const PLUGIN_VERSION = '1.2.8';
+const PLUGIN_VERSION = '1.2.9';
 // 本分支不跟随原作者脚本自动更新；发布到自己的 Greasyfork 后再改为 true 并替换为对应脚本 ID
 const PLUGIN_SELF_UPDATE = false;
 const module = { exports: {} };
@@ -2753,6 +2753,7 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
     const ready = new Promise((resolve,reject) => { resolveMount = resolve; rejectMount = reject; });
     ready.catch(() => {});
     const itemMap = CORE.itemMap(DATA), jobs = CORE.jobMap(DATA), jobMap = jobs.map;
+    const outputPerCraft = task => { const qty = Number(jobMap.get(task.jobId)?.output?.qty); return Number.isFinite(qty) && qty > 1 ? Math.round(qty) : 1; };
     const isPetGoal = (itemId,goal) => goal?.sourceType === 'pet' || !!itemMap.get(goal?.baseItemId ?? CORE.decodeItem(itemId,DATA)?.baseItemId)?.pet;
     const zoneMap = CORE.indexById(DATA.zones), monsterMap = CORE.indexById(DATA.monsters);
     const namedZones = new Map();
@@ -3999,7 +4000,7 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
         if (canMonitor(task) && mode === 'endless' && live && (!start.disabled || queue && !queue.disabled)) preparedEndless = { ...task, person:identity, generation:sessionGeneration };
         if (!start.disabled) start.focus({ preventScroll:true });
         if (start.disabled && (!queue || queue.disabled)) { notify('已展开目标与次数；请按游戏提示补齐开始条件'); return; }
-        notify(mode === 'endless' ? `${workName(task)} - 无限次数${canAutoStop(task) && live ? '，达标后自动移出队列' : '，达标后手动停止'}` : task.batches > 1000000 ? '本次已填 100 万次；完成后可继续此任务' : `${workName(task)} - 已填 ${fmt(task.batches)} 次，点击游戏“开始”`);
+        notify(mode === 'endless' ? `${workName(task)} - 无限次数${canAutoStop(task) && live ? '，达标后自动移出队列' : '，达标后手动停止'}` : task.batches > 1000000 ? '本次已填 100 万次；完成后可继续此任务' : `${workName(task)} - 已填 ${fmt(task.batches)} 次${task.kind === 'craft' && outputPerCraft(task) > 1 ? `（每次产出 ${fmt(outputPerCraft(task))} 个，合计 ${fmt(task.batches * outputPerCraft(task))}）` : ''}，点击游戏“开始”`);
     }
     function selectTask(id) {
         const task = routeFor(tab === 'hidden').tasks.find(t=>t.id === id) || plan.tasks.find(t=>t.id === id);
@@ -4123,7 +4124,7 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
             return `<div class="material" data-material="${m.itemId}"><div class="material-main"><strong>${esc(itemName(m.itemId))}</strong><small>${esc(stock)}</small></div>${m.missing > 0 || issue ? `<button data-action="market" data-item="${m.itemId}" title="${esc(blocked || stockIssue || '打开对应品质并预填缺量')}" ${blocked ? 'disabled' : ''}>${esc(blocked || stockIssue || '去购买')}</button>` : '<span class="ok">✓</span>'}</div>`;
         }).join('')}</div>` : '';
         return `<div class="task-head"><div class="task-title"><h2 class="task-heading" title="${esc(taskItemName(t))}">${taskTitleHTML(t)}</h2>${t.kind === 'forge' ? '' : `<small>${esc(skills[t.skill] || t.skill)} - ${t.levelReq}级</small>`}</div><span class="route-end">${queueStatus}<span class="gain">+${fmt(t.gain)} 点</span></span></div>
-            <div class="progress"><i style="width:${progress}%"></i></div><div class="between"><strong>${complete ? '已完成 ✓' : t.kind === 'forge' ? `目标 +${t.targetPlus}` : `${fmt(t.current)} / ${fmt(t.target)}`}</strong><span class="muted">${complete ? '' : taskTime(t)}</span></div>
+            <div class="progress"><i style="width:${progress}%"></i></div><div class="between"><strong>${complete ? '已完成 ✓' : t.kind === 'forge' ? `目标 +${t.targetPlus}` : `${fmt(t.current)} / ${fmt(t.target)}${t.kind === 'craft' && outputPerCraft(t) > 1 ? `（每次 ${fmt(outputPerCraft(t))} 个，需 ${fmt(t.batches)} 次）` : ''}`}</strong><span class="muted">${complete ? '' : taskTime(t)}</span></div>
             ${warning ? `<p class="warning">${esc(warning)}</p>` : ''}
             ${t.kind === 'forge' ? `<div class="estimate"><div class="between"><span class="muted">成功率</span><span>${esc(fmt(CORE.forgeSuccessPercent(t)))}%</span></div><div class="between"><span class="muted">期望消耗</span><span>${esc(forgeConsumption(t))}</span></div></div>` : ''}
             ${materials}${t.materials.length ? `<div class="estimate"><div class="between"><span class="muted">材料总价</span><span data-material-total>${esc(totalLabel)}</span></div><div class="between"><span class="muted">${t.kind === 'forge' ? '最低操作预算' : '操作预算'}</span><span data-purchase-cost>${esc(purchaseLabel)}${t.cost > (character?.coins || 0) ? ' - 金币不足' : ''}</span></div></div>` : ''}
