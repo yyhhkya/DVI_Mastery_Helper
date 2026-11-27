@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [DVI]精通助手
 // @namespace    https://deepveinidle.com/
-// @version      1.2.10
+// @version      1.2.11
 // @author       SHIIN, Yy
 // @description  精通点快捷助手
 // @match        https://deepveinidle.com/*
@@ -19,7 +19,7 @@
 // 许可全文：https://creativecommons.org/licenses/by-nc-sa/4.0/
 (function () {
 "use strict";
-const PLUGIN_VERSION = '1.2.10';
+const PLUGIN_VERSION = '1.2.11';
 // 本分支不跟随原作者脚本自动更新；发布到自己的 Greasyfork 后再改为 true 并替换为对应脚本 ID
 const PLUGIN_SELF_UPDATE = false;
 const module = { exports: {} };
@@ -100,6 +100,7 @@ const module = { exports: {} };
         return index;
     };
     const collectionRule = data => data?.rules?.collection;
+    const collectionUnits = job => integer(job?.collectQty, 1) ? job.collectQty : job?.output?.qty;
     const forgeHasStep = (mask,plus) => integer(mask,0,Number.MAX_SAFE_INTEGER) && integer(plus,1,52) && Math.floor(mask/2**(plus-1))%2 === 1;
     const mergeForgeMask = (a,b) => Number(BigInt(a || 0) | BigInt(b || 0));
 
@@ -910,7 +911,7 @@ const module = { exports: {} };
                 const harvests = Math.ceil(milestone.remaining/job.output.qty)/sourceChance;
                 return {...farmBase,harvests,batches:Math.ceil(harvests),seconds:harvests*(farmBase.growthSeconds+2*data.rules.tickMs/1000),meanYield:job.output.qty*sourceChance};
             })() : farmEstimate(milestone.remaining,skillLevel,job,character,data) : null;
-            const minimumBatches = farm ? farm.batches : Math.ceil(milestone.remaining / job.output.qty), batches = minimumBatches;
+            const minimumBatches = farm ? farm.batches : Math.ceil(milestone.remaining / collectionUnits(job)), batches = minimumBatches;
             const actionChance = gatherLike ? rarity === 0 ? 1 : outputChance : outputChance;
             const expectedActions = farm ? farm.harvests : actionChance > 0 && (gatherLike || failureChance > 0) ? minimumBatches / actionChance / (gatherLike ? 1 : failureChance) : null;
             const estimatedBatches = expectedActions === null ? null : Math.ceil(expectedActions);
@@ -946,7 +947,7 @@ const module = { exports: {} };
                 if (limit === null || limit === undefined) { queueTargets.add(next.target); continue; }
                 for (const threshold of rule.thresholds) {
                     if (threshold <= current) continue;
-                    const rowBatches = Math.ceil((threshold-current)/job.output.qty);
+                    const rowBatches = Math.ceil((threshold-current)/collectionUnits(job));
                     if (limit === rowBatches || outputChance > 0 && Math.ceil(rowBatches/outputChance) === limit) { queueTargets.add(threshold); break; }
                 }
             }
@@ -1564,7 +1565,7 @@ const CORE = module.exports;
         return new RegExp(out,pattern instanceof RegExp?pattern.flags:'');
     };
     const forbidden=new Set(['__proto__','prototype','constructor']);
-    const DATA_FORMAT_VERSION=8;
+    const DATA_FORMAT_VERSION=9;
 
     function dictionaryEntries(text){
         const entries=[],seen=new Map();let at=0,previous='';
@@ -1624,7 +1625,7 @@ const CORE = module.exports;
             const material=row=>object(row)&&ids.has(row.itemId)&&id(row.qty);
             const failure=row=>object(row)&&finite(row.chanceAtReq)&&row.chanceAtReq<=1&&positive(row.safeAtLevel);
             if(data.items.some(item=>item.id>=rules.encoding.rarityStride||item.enhanceable&&(!id(item.enhanceTier)||item.enhanceTier>forge.tierWeights.length)||item.tool!==undefined&&(!object(item.tool)||!data.skills.includes(item.tool.skill)||!id(item.tool.levelReq)||!finite(item.tool.baseBonus))))return false;
-            if(!ids.has(forge.shardItemId)||data.jobs.some(job=>!id(job.levelReq)||!id(job.output.qty)||job.inputs.some(row=>!material(row))||new Set(job.qualityInputs).size!==job.qualityInputs.length||job.qualityInputs.some(itemId=>!job.inputs.some(row=>row.itemId===itemId))||job.grow!==undefined&&!id(job.grow)||job.bonus!==undefined&&(!object(job.bonus)||!ids.has(job.bonus.itemId)||!positive(job.bonus.chance)||job.bonus.chance>1)||job.burn!==undefined&&!failure(job.burn)||job.caught!==undefined&&(!failure(job.caught)||!id(job.caught.stunTicks))))return false;
+            if(!ids.has(forge.shardItemId)||data.jobs.some(job=>!id(job.levelReq)||!id(job.output.qty)||job.collectQty!==undefined&&!id(job.collectQty)||job.inputs.some(row=>!material(row))||new Set(job.qualityInputs).size!==job.qualityInputs.length||job.qualityInputs.some(itemId=>!job.inputs.some(row=>row.itemId===itemId))||job.grow!==undefined&&!id(job.grow)||job.bonus!==undefined&&(!object(job.bonus)||!ids.has(job.bonus.itemId)||!positive(job.bonus.chance)||job.bonus.chance>1)||job.burn!==undefined&&!failure(job.burn)||job.caught!==undefined&&(!failure(job.caught)||!id(job.caught.stunTicks))))return false;
             if(new Set(data.upgrades.map(row=>row.id)).size!==data.upgrades.length||data.upgrades.some(row=>!id(row.id)||!ids.has(row.id)||!ids.has(row.from)||!id(row.recipe)||!data.skills.includes(row.skill)||!id(row.make)||!finite(row.xp)||!Array.isArray(row.extra)||row.extra.some(materialRow=>!material(materialRow)||materialRow.perTier!==undefined&&typeof materialRow.perTier!=='boolean')||row.job!==undefined&&!jobIds.has(row.job)))return false;
             if(!object(collection)||!numbers(collection.thresholds)||!numbers(collection.incrementPoints)||collection.thresholds.length!==collection.incrementPoints.length||!numbers(collection.rarityMultipliers)||!positive(collection.petFirst)||!numbers(collection.excludedItemIds))return false;
             if(!object(forge)||!['maxPlusScored','maxPlus','loggedMaxPlus','divisor','minPoints','defaultTier','maxTotalPoints','baseSuccessReductionPerPlus','shardItemId','attemptTicks','successBonusPerSkillLevel','maxMasteryMultiplier'].every(key=>positive(forge[key]))||!['stepWeights','tierWeights','rarityWeights','tierLevelThresholds','goldTierWeights','goldRarityWeights','shardsPerPlus'].every(key=>numbers(forge[key])))return false;
@@ -2430,7 +2431,7 @@ return adaptGameSource;
         exact('xo','Cd.filter(c=>!HD(c.id))');
         {const rz=initializer('Rz');if(!relaxPattern(/^new Set\(\[\.\.\.Cd\.map\(c=>c\.output\.itemId\)\.filter\(c=>c!==/).test(rz)||!rz.includes('.grow!==void 0).map(')||!rz.includes('.inputs[0].itemId)'))fail('品质集合结构已变化');}
         exact('$D','new Set([...Cd.map(c=>c.output.itemId),...wt.map(c=>c.drop),100,328,...Cd.filter(c=>c.grow!==void 0).map(c=>c.inputs[0].itemId)])');
-        const allJobs=read('Cd'),jobs=allJobs.filter(job=>!read('hiddenJobs').has(job.id)&&!read('alchemyJobs').has(job.id)).map(job=>job.output&&job.group==='Dungeon supplies'?{...job,output:{...job.output,qty:1}}:job),upgrades=[...read('gO'),...read('JD')];// 地牢补给类作业游戏按每次 1 个结算（nxo 集合），表里的 qty 是地牢消耗量
+        const allJobs=read('Cd'),jobs=allJobs.filter(job=>!read('hiddenJobs').has(job.id)&&!read('alchemyJobs').has(job.id)).map(job=>job.group==='Dungeon supplies'?{...job,collectQty:1}:job),upgrades=[...read('gO'),...read('JD')];// 地牢补给类作业每次制作只计 1 个收藏进度（nxo 集合），但背包仍按 output.qty 产出
         const baseItems=read('Az'),baseMap=new Map(baseItems.map(item=>[item.id,item]));
         const extended=read('gO').map(item=>({id:item.id,name:item.name,stackable:false,value:baseMap.get(item.from).value+item.extra.reduce((sum,row)=>sum+baseMap.get(row.itemId).value*row.qty,0)}));
         const farmSeeds=allJobs.filter(job=>job.grow!==undefined).map(job=>job.inputs[0].itemId),drops=read('wt').map(monster=>monster.drop);
@@ -2607,7 +2608,7 @@ return adaptGameSource;
         const seedIds=new Set(jobs.filter(job=>job.grow!==undefined).map(job=>job.inputs[0].itemId)),skillPets=read('h4');
         for(const job of jobs){
             const retirement=job.retired?{retired:true}:{};
-            add({id:`job:${job.id}:output`,kind:'job',jobId:job.id,itemId:job.output.itemId,skill:job.skill,sourceType:'output',chance:1,qty:job.output.qty,quality:job.inputs.length||job.plain?'fixed':'random',...job.plain?{rarity:0}:{},...retirement},job.skill);
+            add({id:`job:${job.id}:output`,kind:'job',jobId:job.id,itemId:job.output.itemId,skill:job.skill,sourceType:'output',chance:1,qty:job.collectQty??job.output.qty,quality:job.inputs.length||job.plain?'fixed':'random',...job.plain?{rarity:0}:{},...retirement},job.skill);
             if(job.bonus)add({id:`job:${job.id}:bonus`,kind:'job',jobId:job.id,itemId:job.bonus.itemId,skill:job.skill,sourceType:'bonus',chance:job.bonus.chance,qty:1,quality:rarityable.has(job.bonus.itemId)?'random':'fixed',...(seedIds.has(job.bonus.itemId)?{qualityFloor:1}:{}),...retirement},job.skill);
             const pet=skillPets.find(row=>row.skill===job.skill);
             if(pet)add({id:`job:${job.id}:pet`,kind:'job',jobId:job.id,itemId:pet.itemId,skill:job.skill,sourceType:'pet',pet:true,chance:petChance(job.skill,job.grow),...job.grow?{chanceMode:'farmDuration'}:{},qty:1,quality:'fixed',rarity:0,...retirement},job.skill);
@@ -2754,6 +2755,7 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
     ready.catch(() => {});
     const itemMap = CORE.itemMap(DATA), jobs = CORE.jobMap(DATA), jobMap = jobs.map;
     const outputPerCraft = task => { const qty = Number(jobMap.get(task.jobId)?.output?.qty); return Number.isFinite(qty) && qty > 1 ? Math.round(qty) : 1; };
+    const collectPerCraft = task => { const job = jobMap.get(task.jobId), qty = Number(job?.collectQty); return Number.isFinite(qty) && qty > 0 ? Math.round(qty) : outputPerCraft(task); };
     const isPetGoal = (itemId,goal) => goal?.sourceType === 'pet' || !!itemMap.get(goal?.baseItemId ?? CORE.decodeItem(itemId,DATA)?.baseItemId)?.pet;
     const zoneMap = CORE.indexById(DATA.zones), monsterMap = CORE.indexById(DATA.monsters);
     const namedZones = new Map();
@@ -4000,7 +4002,7 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
         if (canMonitor(task) && mode === 'endless' && live && (!start.disabled || queue && !queue.disabled)) preparedEndless = { ...task, person:identity, generation:sessionGeneration };
         if (!start.disabled) start.focus({ preventScroll:true });
         if (start.disabled && (!queue || queue.disabled)) { notify('已展开目标与次数；请按游戏提示补齐开始条件'); return; }
-        notify(mode === 'endless' ? `${workName(task)} - 无限次数${canAutoStop(task) && live ? '，达标后自动移出队列' : '，达标后手动停止'}` : task.batches > 1000000 ? '本次已填 100 万次；完成后可继续此任务' : `${workName(task)} - 已填 ${fmt(task.batches)} 次${task.kind === 'craft' && outputPerCraft(task) > 1 ? `（每次产出 ${fmt(outputPerCraft(task))} 个，合计 ${fmt(task.batches * outputPerCraft(task))}）` : ''}，点击游戏“开始”`);
+        notify(mode === 'endless' ? `${workName(task)} - 无限次数${canAutoStop(task) && live ? '，达标后自动移出队列' : '，达标后手动停止'}` : task.batches > 1000000 ? '本次已填 100 万次；完成后可继续此任务' : `${workName(task)} - 已填 ${fmt(task.batches)} 次${task.kind === 'craft' && outputPerCraft(task) > 1 ? collectPerCraft(task) < outputPerCraft(task) ? `（每炉产出 ${fmt(outputPerCraft(task))} 个，收藏 +${fmt(collectPerCraft(task))}）` : `（每次产出 ${fmt(outputPerCraft(task))} 个，合计 ${fmt(task.batches * outputPerCraft(task))}）` : ''}，点击游戏“开始”`);
     }
     function selectTask(id) {
         const task = routeFor(tab === 'hidden').tasks.find(t=>t.id === id) || plan.tasks.find(t=>t.id === id);
@@ -4124,7 +4126,7 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
             return `<div class="material" data-material="${m.itemId}"><div class="material-main"><strong>${esc(itemName(m.itemId))}</strong><small>${esc(stock)}</small></div>${m.missing > 0 || issue ? `<button data-action="market" data-item="${m.itemId}" title="${esc(blocked || stockIssue || '打开对应品质并预填缺量')}" ${blocked ? 'disabled' : ''}>${esc(blocked || stockIssue || '去购买')}</button>` : '<span class="ok">✓</span>'}</div>`;
         }).join('')}</div>` : '';
         return `<div class="task-head"><div class="task-title"><h2 class="task-heading" title="${esc(taskItemName(t))}">${taskTitleHTML(t)}</h2>${t.kind === 'forge' ? '' : `<small>${esc(skills[t.skill] || t.skill)} - ${t.levelReq}级</small>`}</div><span class="route-end">${queueStatus}<span class="gain">+${fmt(t.gain)} 点</span></span></div>
-            <div class="progress"><i style="width:${progress}%"></i></div><div class="between"><strong>${complete ? '已完成 ✓' : t.kind === 'forge' ? `目标 +${t.targetPlus}` : `${fmt(t.current)} / ${fmt(t.target)}${t.kind === 'craft' && outputPerCraft(t) > 1 ? `（每次 ${fmt(outputPerCraft(t))} 个，需 ${fmt(t.batches)} 次）` : ''}`}</strong><span class="muted">${complete ? '' : taskTime(t)}</span></div>
+            <div class="progress"><i style="width:${progress}%"></i></div><div class="between"><strong>${complete ? '已完成 ✓' : t.kind === 'forge' ? `目标 +${t.targetPlus}` : `${fmt(t.current)} / ${fmt(t.target)}${t.kind === 'craft' && outputPerCraft(t) > 1 ? collectPerCraft(t) < outputPerCraft(t) ? `（每炉产出 ${fmt(outputPerCraft(t))} 个，收藏 +${fmt(collectPerCraft(t))}，需 ${fmt(t.batches)} 次）` : `（每次 ${fmt(outputPerCraft(t))} 个，需 ${fmt(t.batches)} 次）` : ''}`}</strong><span class="muted">${complete ? '' : taskTime(t)}</span></div>
             ${warning ? `<p class="warning">${esc(warning)}</p>` : ''}
             ${t.kind === 'forge' ? `<div class="estimate"><div class="between"><span class="muted">成功率</span><span>${esc(fmt(CORE.forgeSuccessPercent(t)))}%</span></div><div class="between"><span class="muted">期望消耗</span><span>${esc(forgeConsumption(t))}</span></div></div>` : ''}
             ${materials}${t.materials.length ? `<div class="estimate"><div class="between"><span class="muted">材料总价</span><span data-material-total>${esc(totalLabel)}</span></div><div class="between"><span class="muted">${t.kind === 'forge' ? '最低操作预算' : '操作预算'}</span><span data-purchase-cost>${esc(purchaseLabel)}${t.cost > (character?.coins || 0) ? ' - 金币不足' : ''}</span></div></div>` : ''}
