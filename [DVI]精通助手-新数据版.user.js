@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [DVI]精通助手
 // @namespace    https://deepveinidle.com/
-// @version      1.2.9
+// @version      1.2.10
 // @author       SHIIN, Yy
 // @description  精通点快捷助手
 // @match        https://deepveinidle.com/*
@@ -19,7 +19,7 @@
 // 许可全文：https://creativecommons.org/licenses/by-nc-sa/4.0/
 (function () {
 "use strict";
-const PLUGIN_VERSION = '1.2.9';
+const PLUGIN_VERSION = '1.2.10';
 // 本分支不跟随原作者脚本自动更新；发布到自己的 Greasyfork 后再改为 true 并替换为对应脚本 ID
 const PLUGIN_SELF_UPDATE = false;
 const module = { exports: {} };
@@ -1564,7 +1564,7 @@ const CORE = module.exports;
         return new RegExp(out,pattern instanceof RegExp?pattern.flags:'');
     };
     const forbidden=new Set(['__proto__','prototype','constructor']);
-    const DATA_FORMAT_VERSION=7;
+    const DATA_FORMAT_VERSION=8;
 
     function dictionaryEntries(text){
         const entries=[],seen=new Map();let at=0,previous='';
@@ -2430,7 +2430,7 @@ return adaptGameSource;
         exact('xo','Cd.filter(c=>!HD(c.id))');
         {const rz=initializer('Rz');if(!relaxPattern(/^new Set\(\[\.\.\.Cd\.map\(c=>c\.output\.itemId\)\.filter\(c=>c!==/).test(rz)||!rz.includes('.grow!==void 0).map(')||!rz.includes('.inputs[0].itemId)'))fail('品质集合结构已变化');}
         exact('$D','new Set([...Cd.map(c=>c.output.itemId),...wt.map(c=>c.drop),100,328,...Cd.filter(c=>c.grow!==void 0).map(c=>c.inputs[0].itemId)])');
-        const allJobs=read('Cd'),jobs=allJobs.filter(job=>!read('hiddenJobs').has(job.id)&&!read('alchemyJobs').has(job.id)),upgrades=[...read('gO'),...read('JD')];
+        const allJobs=read('Cd'),jobs=allJobs.filter(job=>!read('hiddenJobs').has(job.id)&&!read('alchemyJobs').has(job.id)).map(job=>job.output&&job.group==='Dungeon supplies'?{...job,output:{...job.output,qty:1}}:job),upgrades=[...read('gO'),...read('JD')];// 地牢补给类作业游戏按每次 1 个结算（nxo 集合），表里的 qty 是地牢消耗量
         const baseItems=read('Az'),baseMap=new Map(baseItems.map(item=>[item.id,item]));
         const extended=read('gO').map(item=>({id:item.id,name:item.name,stackable:false,value:baseMap.get(item.from).value+item.extra.reduce((sum,row)=>sum+baseMap.get(row.itemId).value*row.qty,0)}));
         const farmSeeds=allJobs.filter(job=>job.grow!==undefined).map(job=>job.inputs[0].itemId),drops=read('wt').map(monster=>monster.drop);
