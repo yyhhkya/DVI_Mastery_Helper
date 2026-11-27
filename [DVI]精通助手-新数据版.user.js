@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [DVI]精通助手
 // @namespace    https://deepveinidle.com/
-// @version      1.2.7
+// @version      1.2.8
 // @author       SHIIN, Yy
 // @description  精通点快捷助手
 // @match        https://deepveinidle.com/*
@@ -19,7 +19,7 @@
 // 许可全文：https://creativecommons.org/licenses/by-nc-sa/4.0/
 (function () {
 "use strict";
-const PLUGIN_VERSION = '1.2.7';
+const PLUGIN_VERSION = '1.2.8';
 // 本分支不跟随原作者脚本自动更新；发布到自己的 Greasyfork 后再改为 true 并替换为对应脚本 ID
 const PLUGIN_SELF_UPDATE = false;
 const module = { exports: {} };
@@ -1564,7 +1564,7 @@ const CORE = module.exports;
         return new RegExp(out,pattern instanceof RegExp?pattern.flags:'');
     };
     const forbidden=new Set(['__proto__','prototype','constructor']);
-    const DATA_FORMAT_VERSION=6;
+    const DATA_FORMAT_VERSION=7;
 
     function dictionaryEntries(text){
         const entries=[],seen=new Map();let at=0,previous='';
@@ -1628,6 +1628,7 @@ const CORE = module.exports;
             if(new Set(data.upgrades.map(row=>row.id)).size!==data.upgrades.length||data.upgrades.some(row=>!id(row.id)||!ids.has(row.id)||!ids.has(row.from)||!id(row.recipe)||!data.skills.includes(row.skill)||!id(row.make)||!finite(row.xp)||!Array.isArray(row.extra)||row.extra.some(materialRow=>!material(materialRow)||materialRow.perTier!==undefined&&typeof materialRow.perTier!=='boolean')||row.job!==undefined&&!jobIds.has(row.job)))return false;
             if(!object(collection)||!numbers(collection.thresholds)||!numbers(collection.incrementPoints)||collection.thresholds.length!==collection.incrementPoints.length||!numbers(collection.rarityMultipliers)||!positive(collection.petFirst)||!numbers(collection.excludedItemIds))return false;
             if(!object(forge)||!['maxPlusScored','maxPlus','loggedMaxPlus','divisor','minPoints','defaultTier','maxTotalPoints','baseSuccessReductionPerPlus','shardItemId','attemptTicks','successBonusPerSkillLevel','maxMasteryMultiplier'].every(key=>positive(forge[key]))||!['stepWeights','tierWeights','rarityWeights','tierLevelThresholds','goldTierWeights','goldRarityWeights','shardsPerPlus'].every(key=>numbers(forge[key])))return false;
+            if(!numbers(forge.tierCost)||forge.tierCost.length!==forge.tierWeights.length||!numbers(forge.rarityCost)||forge.rarityCost.length!==forge.rarityWeights.length||!Array.isArray(forge.specialItemIds)||forge.specialItemIds.some(value=>!id(value))||!['fallFrom','fallOddsStart','fallOddsEnd','fallFlatFrom','boostShareFall','coreLift','pityStep','pityMaxLift','pityCap','goldUnit','goldGrowth','shardsGrowth','essenceGrowth','goldMultHigh','essenceShareHigh','goldPerEssence','shardsRef','shardPerPlus','protectionKeepUpTo','statPerPlus'].every(key=>finite(forge[key]))||!positive(forge.specialCost)||!ids.has(forge.essenceItemId))return false;
             if(!object(rules.encoding)||!positive(rules.encoding.rarityStride)||!positive(rules.encoding.plusStride)||!object(rules.xp)||!numbers(rules.xp.levelThresholds)||!positive(rules.tickMs)||!positive(rules.masteryBaseCost)||!positive(rules.masteryCostStep))return false;
             if(!object(timing)||!['toolPlusPerLevel','quickPerkPerRank','housePerLevel','masterySpeedPerRank','forgeMasteryPerRank','handsPerRank','maxHandsRank'].every(key=>positive(timing[key]))||!numbers(timing.toolRarityMultipliers)||!numbers(timing.toolLuckByRarity)||!['skillRooms','skillRoomRates','skillToolSlots','skillMasteries','luckToolSlots'].every(key=>object(timing[key])))return false;
             if(!object(data.masteryNames)||!object(data.skillNames)||!object(data.skillNamesZh)||data.skills.some(skill=>typeof data.skillNames[skill]!=='string'||typeof data.skillNamesZh[skill]!=='string')||!object(data.skillGroups)||!['gather','craft','combat'].every(group=>Array.isArray(data.skillGroups[group])&&data.skillGroups[group].every(skill=>data.skills.includes(skill))))return false;
