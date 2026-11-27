@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [DVI]精通助手
 // @namespace    https://deepveinidle.com/
-// @version      1.2.5
+// @version      1.2.6
 // @author       SHIIN, Yy
 // @description  精通点快捷助手
 // @match        https://deepveinidle.com/*
@@ -19,7 +19,7 @@
 // 许可全文：https://creativecommons.org/licenses/by-nc-sa/4.0/
 (function () {
 "use strict";
-const PLUGIN_VERSION = '1.2.5';
+const PLUGIN_VERSION = '1.2.6';
 // 本分支不跟随原作者脚本自动更新；发布到自己的 Greasyfork 后再改为 true 并替换为对应脚本 ID
 const PLUGIN_SELF_UPDATE = false;
 const module = { exports: {} };
@@ -245,6 +245,13 @@ const module = { exports: {} };
         const hasForge = object(input.forgeLog);
         const forgeLog = hasForge ? readCounts(input.forgeLog, '强化日志', false, true, 2 ** data.rules.forge.loggedMaxPlus - 1) : null;
         if (hasForge && Object.entries(forgeLog).some(([key, mask]) => !integer(Number(key), 0, data.rules.forge.tierWeights.length*rarityCount(data)-1) || !integer(mask, 0, 2 ** data.rules.forge.loggedMaxPlus - 1))) errors.push('强化日志位图无效。');
+        const enhancePity = {};
+        if (object(input.enhancePity)) for (const [key, count] of Object.entries(input.enhancePity)) {
+            const code = Number(key);
+            if (!integer(code, 0, 1e7) || !integer(count, 0, 1e6)) { errors.push('强化保底计数无效。'); continue; }
+            if (count) enhancePity[code] = count;
+        }
+
         const hasLocks = Array.isArray(input.bankLocked);
         const bankLocked = hasLocks ? input.bankLocked.filter(id => integer(id, 1, 1e9) && decodeItem(id, data)) : [];
         if (hasLocks && bankLocked.length !== input.bankLocked.length) errors.push('仓库锁定列表包含无效物品编号。');
@@ -322,7 +329,7 @@ const module = { exports: {} };
         const quality = qualityMultipliers(input,context,data,masteries);
         const character = {
             source: exported ? 'export' : 'snapshot',
-            skills, bank, pack, collections, forgeLog, bankLocked, masteries, equipment, speedBonus, luckBonus, timing, combatKillSeconds, qualityMultipliers:quality.multipliers,
+            skills, bank, pack, collections, forgeLog, enhancePity, bankLocked, masteries, equipment, speedBonus, luckBonus, timing, combatKillSeconds, qualityMultipliers:quality.multipliers,
             coins: number(sourceCharacter.coins), ironman: sourceCharacter.ironman === true, workOrders:work.orders, enhance,
             completeness: { collections: errors.every(e => !e.startsWith('自产收藏')), forgeLog: hasForge, masteries:masteriesKnown, inventory: errors.every(e => !e.startsWith('仓库') && !e.startsWith('背包')), skills: object(input.skills), equipment:equipmentKnown, locks: hasLocks, speedBonus: Object.keys(speedBonus).length > 0, luckBonus:nativeLuckKnown || Object.keys(luckBonus).length > 0 }
         };
@@ -571,26 +578,61 @@ const module = { exports: {} };
         return {harvests,batches:Math.max(1,Math.ceil(harvests)),seconds:harvests*(growth+2)*data.rules.tickMs/1000,meanYield:mean,growthSeconds:growth*data.rules.tickMs/1000};
     }
 
-    function forgeEstimate(current, target, character, data, strategy = null) {
-        if (current >= target) return {attempts:0,steps:0,shardSteps:0,cores:0,scrolls:0,successChance:1,targetSuccessChance:1,totalSuccessChance:1,averageSuccessChance:1};
-        const rule = data.rules.forge, skill = character.skills.enhancing?.level || 1;
-        const multiplier = (rule.houseBonusEnabled ? 1+number(character.timing?.forgeHouseBonus) : 1) * (1+rule.successBonusPerSkillLevel*(skill-1)) * Math.min(rule.maxMasteryMultiplier,1+data.rules.workTiming.forgeMasteryPerRank*number(character.masteries?.enhance));
+    function forgeEstimate(current, target, character, data, strategy = null, context = null) {
+        if (current >= target) return {attempts:0,gold:0,shards:0,essence:0,cores:0,scrolls:0,steps:0,shardSteps:0,successChance:1,targetSuccessChance:1,totalSuccessChance:1,averageSuccessChance:1};
+        const rule = data.rules.forge, count = rarityCount(data);
+        const tier = integer(context?.tier, 1, rule.tierCost.length) ? context.tier : 1;
+        const rarity = integer(context?.rarity, 0, count - 1) ? context.rarity : 0;
+        const special = Number.isSafeInteger(context?.baseItemId) && rule.specialItemIds.includes(context.baseItemId);
+        const level = character.skills.enhancing?.level || 1, timing = data.rules.workTiming;
+        const boost = (rule.houseBonusEnabled ? 1 + number(character.timing?.forgeHouseBonus) : 1) * (1 + rule.successBonusPerSkillLevel * (level - 1)) * Math.min(rule.maxMasteryMultiplier, 1 + timing.forgeMasteryPerRank * number(character.masteries?.enhance));
+        const baseChance = plus => plus >= rule.maxPlus ? 0 : plus < rule.fallFrom ? Math.max(rule.minBaseSuccess, 1 - plus * rule.baseSuccessReductionPerPlus) : plus >= rule.fallFlatFrom ? rule.fallOddsEnd : rule.fallOddsStart * Math.pow(rule.fallOddsEnd / rule.fallOddsStart, (plus - rule.fallFrom) / Math.max(1, rule.fallFlatFrom - rule.fallFrom));
+        const useCore = strategy?.useCore === true && number(character.bank?.[rule.coreItemId]) + number(character.pack?.[rule.coreItemId]) > 0;
+        const protectFrom = integer(strategy?.protectFrom, rule.protectionMinPlus, rule.maxPlus) ? strategy.protectFrom : null;
+        const forgeKey = (tier - 1) * count + rarity;
         const chanceAt = plus => {
-            const tail = rule.successTail, base = tail && plus > tail.start ? tail.base*tail.decay**(plus-tail.start) : Math.max(rule.minBaseSuccess,1-plus*rule.baseSuccessReductionPerPlus);
-            return Math.min(1,base*multiplier);
+            const base = baseChance(plus), raw = plus < rule.fallFrom ? base * boost : base * (1 + (boost - 1) * rule.boostShareFall);
+            let chance = Math.min(1, Math.min(1, raw) + (useCore ? rule.coreLift : 0));
+            if (plus >= rule.fallFrom) chance = Math.min(rule.pityCap, chance * (1 + Math.min(rule.pityMaxLift, rule.pityStep * number(character.enhancePity?.[forgeKey * 64 + plus]))));
+            return chance;
         };
-        const useCore = strategy?.useCore === true && number(character.bank?.[rule.coreItemId])+number(character.pack?.[rule.coreItemId]) > 0;
-        const protectFrom = integer(strategy?.protectFrom,rule.protectionMinPlus,rule.maxPlus) ? strategy.protectFrom : null;
-        const values = Array.from({length:5},()=>new Float64Array(target+1));
+        const costAt = plus => {
+            const base = (special ? rule.specialCost : rule.tierCost[tier - 1]) * rule.rarityCost[rarity];
+            if (plus < rule.fallFrom) return {gold:base * (plus + 1), shards:rule.shardPerPlus * (plus + 1), essence:0};
+            const step = plus - rule.fallFrom;
+            return {gold:Math.round(base * rule.goldUnit * (plus + 1) * Math.pow(rule.goldGrowth, step)), shards:Math.max(rule.shardPerPlus * (plus + 1), Math.round(rule.shardsRef * base / 1e6 * Math.pow(rule.shardsGrowth, step))), essence:Math.round(base * rule.goldMultHigh * rule.essenceShareHigh / rule.goldPerEssence * Math.pow(rule.essenceGrowth, step))};
+        };
+        const attempts = new Float64Array(target + 1), gold = new Float64Array(target + 1), shards = new Float64Array(target + 1), essence = new Float64Array(target + 1), cores = new Float64Array(target + 1), scrolls = new Float64Array(target + 1);
         let logSuccess = 0;
-        for (let plus = 0; plus < target; plus++) {
-            const chance = chanceAt(plus), guarded = protectFrom !== null && plus >= protectFrom, core = useCore && plus >= rule.coreMinPlus;
-            const failTo = guarded ? plus-1 : 0, costs = [1,plus+1,core ? 0 : plus+1,core ? 1 : 0,guarded ? 1-chance : 0];
-            for (let index = 0; index < values.length; index++) values[index][plus+1] = values[index][plus]+(costs[index]+(1-chance)*(values[index][plus]-values[index][failTo]))/chance;
-            if (plus >= current) logSuccess += Math.log(chance);
+        for (let iteration = 0; iteration < 512; iteration++) {
+            let delta = 0;
+            for (let plus = target - 1; plus >= 0; plus--) {
+                const chance = chanceAt(plus), guarded = protectFrom !== null && plus >= protectFrom, coreCost = useCore && chance < 1 ? 1 : 0;
+                const failPlus = guarded ? (plus >= rule.fallFrom ? Math.max(rule.fallFrom, plus - 1) : plus <= rule.protectKeepUpTo ? plus : plus - 1) : 0;
+                const cost = costAt(plus), scrollCost = guarded ? 1 - chance : 0, failure = 1 - chance;
+                let nextAttempts, nextGold, nextShards, nextEssence, nextCores, nextScrolls;
+                if (failPlus === plus) {
+                    nextAttempts = (1 + chance * attempts[plus + 1]) / chance;
+                    nextGold = (cost.gold + chance * gold[plus + 1]) / chance;
+                    nextShards = (cost.shards + chance * shards[plus + 1]) / chance;
+                    nextEssence = (cost.essence + chance * essence[plus + 1]) / chance;
+                    nextCores = (coreCost + chance * cores[plus + 1]) / chance;
+                    nextScrolls = (scrollCost + chance * scrolls[plus + 1]) / chance;
+                } else {
+                    nextAttempts = 1 + failure * attempts[failPlus] + chance * attempts[plus + 1];
+                    nextGold = cost.gold + failure * gold[failPlus] + chance * gold[plus + 1];
+                    nextShards = cost.shards + failure * shards[failPlus] + chance * shards[plus + 1];
+                    nextEssence = cost.essence + failure * essence[failPlus] + chance * essence[plus + 1];
+                    nextCores = coreCost + failure * cores[failPlus] + chance * cores[plus + 1];
+                    nextScrolls = scrollCost + failure * scrolls[failPlus] + chance * scrolls[plus + 1];
+                }
+                delta = Math.max(delta, Math.abs(nextAttempts - attempts[plus]), Math.abs(nextGold - gold[plus]) / Math.max(1, nextGold));
+                attempts[plus] = nextAttempts; gold[plus] = nextGold; shards[plus] = nextShards; essence[plus] = nextEssence; cores[plus] = nextCores; scrolls[plus] = nextScrolls;
+            }
+            if (iteration > 8 && delta < 1e-9) break;
         }
-        const [attempts,steps,shardSteps,cores,scrolls] = values.map(row=>row[target]-row[current]);
-        return {attempts,steps,shardSteps,cores,scrolls,successChance:chanceAt(current),targetSuccessChance:chanceAt(target-1),totalSuccessChance:Math.exp(logSuccess),averageSuccessChance:Math.exp(logSuccess/(target-current))};
+        for (let plus = current; plus < target; plus++) logSuccess += Math.log(Math.max(1e-12, chanceAt(plus)));
+        return {attempts:attempts[current],gold:gold[current],shards:shards[current],essence:essence[current],cores:cores[current],scrolls:scrolls[current],steps:attempts[current],shardSteps:shards[current] / Math.max(1, rule.shardPerPlus),successChance:chanceAt(current),targetSuccessChance:chanceAt(target - 1),totalSuccessChance:Math.exp(logSuccess),averageSuccessChance:Math.exp(logSuccess / (target - current))};
     }
 
     function forgeCostEstimate(task, prices) {
@@ -996,9 +1038,9 @@ const module = { exports: {} };
         const enhancing = character.enhance, enhanced = decodeItem(enhancing?.itemId,data), enhancedItem = itemMap(data).get(enhanced?.baseItemId);
         const plusLimit = Math.min(rule.maxPlusScored, integer(options.maxForgePlus, 1, rule.maxPlusScored) ? options.maxForgePlus : rule.maxPlusScored);
         const estimates = new Map();
-        const estimateFor = (current,target,strategy) => {
-            const key = `${current}:${target}:${strategy?.protectFrom ?? ''}:${strategy?.useCore === true}`;
-            if (!estimates.has(key)) estimates.set(key,forgeEstimate(current,target,character,data,strategy));
+        const estimateFor = (current,target,strategy,context) => {
+            const key = `${current}:${target}:${strategy?.protectFrom ?? ''}:${strategy?.useCore === true}:${context?.tier}:${context?.rarity}:${context?.baseItemId}`;
+            if (!estimates.has(key)) estimates.set(key,forgeEstimate(current,target,character,data,strategy,context));
             return estimates.get(key);
         };
         for (let tier = 1; tier <= rule.tierWeights.length; tier++) for (let rarity = 0; rarity < rule.rarityWeights.length; rarity++) {
@@ -1018,18 +1060,17 @@ const module = { exports: {} };
                     const id = encodeItem(item.id, rarity, plus, data), count = available(character,id);
                     if (count > 0) { currentPlus = plus; seedId = id; seedOwned = count; break; }
                 }
-                const minimumSteps = (targetPlus-currentPlus)*(targetPlus+currentPlus+1)/2;
-                const coreStart = Math.max(currentPlus,rule.coreMinPlus ?? targetPlus), coreStock = number(character.bank?.[rule.coreItemId])+number(character.pack?.[rule.coreItemId]);
-                const cores = running && enhancing.useCore ? Math.min(coreStock,Math.max(0,targetPlus-coreStart)) : 0;
-                const shards = rule.shardsPerPlus[tier-1]*(minimumSteps-cores*(2*coreStart+cores+1)/2);
-                let gold = rule.goldTierWeights[tier-1]*rule.goldRarityWeights[rarity]*minimumSteps;
+                const defaultStrategy = running ? enhancing : (number(character.bank?.[rule.protectionItemId]) > 0 ? {protectFrom:rule.protectionMinPlus} : null);
+                const estimate = estimateFor(currentPlus,targetPlus,defaultStrategy,{tier,rarity,baseItemId:item.id});
+                const external = running && (enhancing.contract || enhancing.order), gold = external ? 0 : estimate.gold;
+                const shards = Math.ceil(estimate.shards), essence = Math.ceil(estimate.essence), cores = Math.ceil(estimate.cores), scrolls = Math.ceil(estimate.scrolls);
                 const inputs = [{ itemId: seedId, qty: 1 }];
                 if (shards && integer(rule.shardItemId, 1)) inputs.push({ itemId: rule.shardItemId, qty: shards });
                 if (cores) inputs.push({itemId:rule.coreItemId,qty:cores});
-                const external = running && (enhancing.contract || enhancing.order);
+                if (essence) inputs.push({itemId:rule.essenceItemId,qty:essence});
+                if (scrolls && integer(rule.protectionItemId, 1)) inputs.push({itemId:rule.protectionItemId,qty:scrolls});
                 const materials = materialsFor(external ? inputs.filter(input=>input.itemId !== seedId) : inputs, 1, character, data);
                 if (!materials) continue;
-                if (external) gold = 0;
                 const seed = materials.find(material => material.itemId === seedId), seedEquipped = !!(running && enhancing.worn);
                 if (seed) {
                     seed.forgeSeed = true;
@@ -1040,8 +1081,7 @@ const module = { exports: {} };
                 const cost = purchaseCost(materials, options.prices, gold);
                 const materialCost = purchaseCost(materials, options.prices, gold, true);
                 const stockIssue = missingMarketStock(materials,options.prices);
-                const estimate = estimateFor(currentPlus,targetPlus,running ? enhancing : null);
-                const economics = {id:String(item.id),materials,forgeShardItemId:rule.shardItemId,targetPlus,rarity,tier,nextSuccessChance:estimate.successChance,targetSuccessChance:estimate.targetSuccessChance,totalSuccessChance:estimate.totalSuccessChance,averageSuccessChance:estimate.averageSuccessChance,expectedGold:estimate.steps*rule.goldTierWeights[tier-1]*rule.goldRarityWeights[rarity],expectedShards:estimate.shardSteps*rule.shardsPerPlus[tier-1],expectedCores:estimate.cores,expectedScrolls:estimate.scrolls};
+                const economics = {id:String(item.id),materials,forgeShardItemId:rule.shardItemId,targetPlus,rarity,tier,nextSuccessChance:estimate.successChance,targetSuccessChance:estimate.targetSuccessChance,totalSuccessChance:estimate.totalSuccessChance,averageSuccessChance:estimate.averageSuccessChance,expectedGold:estimate.gold,expectedShards:estimate.shards,expectedEssence:estimate.essence,expectedCores:estimate.cores,expectedScrolls:estimate.scrolls};
                 const forgeCosts = forgeCostEstimate(economics,options.prices);
                 Object.assign(economics,forgeCosts);
                 const seedCostDelta = (economics.forgeSeedTotalCost ?? Infinity)-(best?.economics.forgeSeedTotalCost ?? Infinity);
@@ -1056,7 +1096,7 @@ const module = { exports: {} };
                 itemId: best.seedId, baseItemId: best.item.id, rarity, current, target: targetPlus, remaining: targetPlus - current,
                 gain, jobId: null, skill: 'enhancing', levelReq: 1, locked: false,
                 materials: best.materials, batches: Math.max(0,targetPlus - best.currentPlus), actionSeconds:rule.attemptTicks*data.rules.tickMs/1000, speedMultiplier:null, seconds: rule.attemptTicks * data.rules.tickMs / 1000 * Math.max(0,targetPlus - best.currentPlus), expectedSeconds:best.estimate.attempts*rule.attemptTicks*data.rules.tickMs/1000, secondsEstimated: true,
-                expectedAttempts:best.estimate.attempts,expectedGold:best.economics.expectedGold,expectedShards:best.economics.expectedShards,expectedCores:best.economics.expectedCores,expectedScrolls:best.economics.expectedScrolls,nextSuccessChance:best.estimate.successChance,targetSuccessChance:best.estimate.targetSuccessChance,totalSuccessChance:best.estimate.totalSuccessChance,averageSuccessChance:best.estimate.averageSuccessChance,forgeShardItemId:rule.shardItemId,
+                expectedAttempts:best.estimate.attempts,expectedGold:best.economics.expectedGold,expectedShards:best.economics.expectedShards,expectedEssence:best.economics.expectedEssence,expectedCores:best.economics.expectedCores,expectedScrolls:best.economics.expectedScrolls,nextSuccessChance:best.estimate.successChance,targetSuccessChance:best.estimate.targetSuccessChance,totalSuccessChance:best.estimate.totalSuccessChance,averageSuccessChance:best.estimate.averageSuccessChance,forgeShardItemId:rule.shardItemId,
                 ...best.forgeCosts,
                 cost: best.cost, costKnown: best.cost !== null, costEstimated: true, materialCost, materialCostPerPoint:materialCost === null ? null : materialCost / Math.max(1,gain), coinCost: best.gold, forgeKey, tier, targetPlus, currentPlus: best.currentPlus,forgeNeedsDeposit:best.needsDeposit,
                 randomOutput: false, progress: current / targetPlus,
@@ -2373,7 +2413,6 @@ return adaptGameSource;
             active.delete(name);cache.set(name,value);return value;
         };
         const body=name=>adapted.body(name);
-        const optionalRead=name=>{try{return read(name);}catch(_){return undefined;}};// 仅供强化占位分支使用，其余位置一律直接 read，不允许缺省值
         const excludedItemId=(()=>{
             const set=read('Cdo');
             if(typeof set.has!=='function'||!set.size)fail('排除物品集合无效');
@@ -2454,37 +2493,53 @@ return adaptGameSource;
         const costBody=requirePattern('pd',/^return\s*([\d.e+]+)\+([\d.e+]+)\*Math\.max\(1,Math\.floor\(c\)\)$/);
         const [,costBase,costStep]=costBody.match(relaxPattern(/^return\s*([\d.e+]+)\+([\d.e+]+)\*/));
         let forge;
-        try{
-        const forgeAction=requirePattern('Qq',/^const t=e\.itemId,s=Yo\(t\),d=Jc\(t\),n=([A-Za-z_$][\w$]*)\(t,e\.useCore===!0&&([A-Za-z_$][\w$]*)\(c,t\)\);/);
-        const [,forgeCostFunction,coreCheckFunction]=forgeAction.match(relaxPattern(/^const t=e\.itemId,s=Yo\(t\),d=Jc\(t\),n=([A-Za-z_$][\w$]*)\(t,e\.useCore===!0&&([A-Za-z_$][\w$]*)\(c,t\)\);/));
-        const forgeCostBody=requirePattern(forgeCostFunction,/^const e=Yo\(c\),a=bb\[P4\(c\)-1\]\*Wu\[jo\(c\)\],t=o&&e>=([A-Za-z_$][\w$]*)\?1:0;return\{gold:a\*\(e\+1\),shards:t\?0:Hw\*\(e\+1\),core:t\}$/);
-        const coreMinSymbol=forgeCostBody.match(relaxPattern(/t=o&&e>=([A-Za-z_$][\w$]*)\?1:0/))[1];
-        const coreCheckBody=requirePattern(coreCheckFunction,new RegExp('^return Yo\\(o\\)>='+escape(coreMinSymbol)+'&&([A-Za-z_$][\\w$]*)\\(c\\)>0$'));
-        const coreCountFunction=coreCheckBody.match(relaxPattern(/&&([A-Za-z_$][\w$]*)\(c\)>0$/))[1];
-        const coreCountBody=requirePattern(coreCountFunction,/^return ([A-Za-z_$][\w$]*)\(c,([A-Za-z_$][\w$]*)\)\+c\.pack\.filter\((?<row>[A-Za-z_$][\w$]*)=>\k<row>\.itemId===\2\)\.reduce\(\((?<sum>[A-Za-z_$][\w$]*),(?<entry>[A-Za-z_$][\w$]*)\)=>\k<sum>\+\k<entry>\.qty,0\)$/);
-        const [,bankCountFunction,coreItemSymbol]=coreCountBody.match(relaxPattern(/^return ([A-Za-z_$][\w$]*)\(c,([A-Za-z_$][\w$]*)\)/));
-        requirePattern(bankCountFunction,/^return c\.bank\[o\]\?\?0$/);
-        const protection=forgeAction.match(relaxPattern(/f=![A-Za-z_$][\w$]*&&e\.protectFrom!==void 0&&s>=Math\.max\(([A-Za-z_$][\w$]*),e\.protectFrom\)&&([A-Za-z_$][\w$]*)\(c\)>0;f&&([A-Za-z_$][\w$]*)\(c,([A-Za-z_$][\w$]*),1\);/));
-        if(!protection)fail('强化保护消耗规则已变化');
-        const [,protectionMinSymbol,protectionCountFunction,,protectionItemSymbol]=protection;
-        requirePattern(protectionCountFunction,new RegExp('^return [A-Za-z_$][\\w$]*\\(c,'+escape(protectionItemSymbol)+'\\)$'));
-        if(!relaxPattern(/v=[A-Za-z_$][\w$]*\?as\(d,s\+1\):f\?as\(d,s-1\):d;e\.itemId=v;/).test(forgeAction))fail('强化失败回退规则已变化');
-        const forgeStrategy={protectionItemId:read(protectionItemSymbol),protectionMinPlus:read(protectionMinSymbol),coreItemId:read(coreItemSymbol),coreMinPlus:read(coreMinSymbol)};
-        forge={maxPlusScored:read('vj'),maxPlus:read('mO'),loggedMaxPlus:read('Ns'),stepWeights:read('pj'),tierWeights:read('gj'),rarityWeights:read('bj'),divisor:read('Oj'),minPoints:read('Gj'),tierLevelThresholds:tierThresholds,defaultTier,maxTotalPoints:0,baseSuccessReductionPerPlus:read('Sw'),minBaseSuccess:read('kw'),successTail:null,houseBonusEnabled:true,shardsPerPlus:read('gj').map(()=>read('Hw')),shardItemId:read('Ud'),attemptTicks:read('Ls'),goldTierWeights:read('bb'),goldRarityWeights:read('Wu'),successBonusPerSkillLevel:read('ir'),maxMasteryMultiplier:1+read('yK'),...forgeStrategy};
-        requirePattern('forgeBaseChance',/^return Math\.max\(kw,1-c\*Sw\)$/);
-        requirePattern('forgeSuccess',/^return Math\.min\(1,forgeBaseChance\(o\)\*\(1\+forgeHouseBonus\(c\)\)\*forgeSkillMultiplier\(c\)\*forgeMasteryMultiplier\(c\)\)$/);
-        requirePattern('forgeSkillMultiplier',/^return 1\+ir\*\(\$o\(c\.skills\.enhancing\)-1\)$/);
-        requirePattern('forgeMasteryMultiplier',/^return Math\.min\(1\+yK,ga\(c\.masteries,"enhance"\)\)$/);
-        requirePattern('forgeHouseBonus',/^if\(!zh\(c\)\)return 0;let o=0;for\(const e of je\)e\.bonus\.kind==="enhanceChance"&&gt\(c,e\.id\)&&\(o\+=qn\(e,Qe\(c,e\.id\)\)\);return o$/);
-        requirePattern('gt',/^return c\.houseFurniture\[o\]!==void 0$/);
-        requirePattern('zh',/^for\(const o in c\.houseFurniture\)return!0;return!1$/);
-        if(read('je').filter(room=>!room.retired&&room.bonus?.kind==='enhanceChance').length!==1)fail('强化家园加成来源已变化');
-        if(!relaxPattern(/u!==null&&u<forgeSuccess\(c,s\)/).test(forgeAction))fail('强化最终成功率调用已变化');
-        requirePattern('Sr',/^if\(e>vj\)return 0;const a=pj\[e-1\],t=gj\[c-1\],s=bj\[o\];return a===void 0\|\|t===void 0\|\|s===void 0\?0:Math\.max\(Gj,Math\.round\(t\*s\*a\/Oj\)\)$/);
-        for(const tierWeight of forge.tierWeights)for(const rarityWeight of forge.rarityWeights)for(const stepWeight of forge.stepWeights.slice(0,forge.maxPlusScored))forge.maxTotalPoints+=Math.max(forge.minPoints,Math.round(tierWeight*rarityWeight*stepWeight/forge.divisor));
-        }catch(_){// 唯一保留的兜底：强化模型 1229 重做未适配，暂用占位规则，等核心重写后删除
-            const forgeMax=optionalRead('mO')??1,forgeRarity=optionalRead('Se')?.length||5;
-            forge={maxPlusScored:1,maxPlus:forgeMax,loggedMaxPlus:forgeMax,stepWeights:[1],tierWeights:Array.from({length:8},()=>1),rarityWeights:Array.from({length:forgeRarity},()=>1),divisor:1,minPoints:1,tierLevelThresholds:[1],defaultTier:1,maxTotalPoints:1,baseSuccessReductionPerPlus:1,minBaseSuccess:1,successTail:null,houseBonusEnabled:false,shardsPerPlus:Array.from({length:8},()=>1),shardItemId:optionalRead('Ud')??1,attemptTicks:optionalRead('Ls')??1,goldTierWeights:Array.from({length:8},()=>1),goldRarityWeights:Array.from({length:forgeRarity},()=>1),successBonusPerSkillLevel:1,maxMasteryMultiplier:1,protectionItemId:optionalRead('Ud')??1,protectionMinPlus:1,coreItemId:optionalRead('Ud')??1,coreMinPlus:1};
+        {
+        const sourceNumber=name=>{const match=new RegExp(escape(name)+'=([\\d.]+(?:e[+-]?\\d+)?)').exec(source);if(!match)fail('强化常量缺失 '+name);return Number(match[1]);};
+        const sourceArray=name=>{const match=new RegExp(escape(name)+'=\\[([^\\]]+)\\]').exec(source);if(!match)fail('强化常量缺失 '+name);const rows=match[1].split(',').map(Number);if(!rows.length||rows.some(value=>!Number.isFinite(value)))fail('强化常量无效 '+name);return rows;};
+        const configStart=source.indexOf('{maxPlus:');
+        if(configStart<0)fail('强化配置缺失');
+        let configEnd=-1,configDepth=0;
+        for(let at=configStart;at<source.length;at++){const char=source[at];if(char==='{')configDepth++;else if(char==='}'){configDepth--;if(!configDepth){configEnd=at+1;break;}}}
+        if(configEnd<0)fail('强化配置未闭合');
+        const configText=source.slice(configStart,configEnd);
+        const configValue=key=>{const match=new RegExp(escape(key)+':([\\d.]+(?:e[+-]?\\d+)?)').exec(configText);if(!match)fail('强化配置缺少 '+key);return Number(match[1]);};
+        const forgeItemId=name=>{const row=baseItems.find(item=>item.name===name);if(!row)fail('强化物品缺失：'+name);return row.id;};
+        const pointsFormula=/if\([A-Za-z_$][\w$]*>([A-Za-z_$][\w$]*|[\d.e+]+)\)return 0;const [A-Za-z_$][\w$]*=([A-Za-z_$][\w$]*)\[[^\]]*\],[A-Za-z_$][\w$]*=([A-Za-z_$][\w$]*)\[[^\]]*\],[A-Za-z_$][\w$]*=([A-Za-z_$][\w$]*)\[[^\]]*\];return [\s\S]{0,120}?Math\.max\(([A-Za-z_$][\w$]*|[\d.e+]+),Math\.round\([A-Za-z_$][\w$]*\*[A-Za-z_$][\w$]*\*[A-Za-z_$][\w$]*\/([A-Za-z_$][\w$]*)\)\)/.exec(source);
+        if(!pointsFormula)fail('强化点数公式缺失');
+        const pointsToken=token=>/^[\d.]/.test(token)?Number(token):sourceNumber(token);
+        const maxStepsMatch=/return ([A-Za-z_$][\w$]*)>=1&&\1<=([A-Za-z_$][\w$]*)&&\(\(/.exec(source);
+        if(!maxStepsMatch)fail('强化日志位数缺失');
+        const tierTable=/if\(([A-Za-z_$][\w$]*)===void 0\)return ([A-Za-z_$][\w$]*|[\d.e+]+);let [A-Za-z_$][\w$]*=1;for\(const [A-Za-z_$][\w$]* of ([A-Za-z_$][\w$]*)\)/.exec(source);
+        if(!tierTable)fail('强化阶位阈值缺失');
+        const costTable=/const [A-Za-z_$][\w$]*=[A-Za-z_$][\w$]*\(e\),([A-Za-z_$][\w$]*)=([A-Za-z_$][\w$]*)\(e\)\*([A-Za-z_$][\w$]*)\[([A-Za-z_$][\w$]*)\(e\)\]/.exec(source);
+        if(!costTable)fail('强化费用表缺失');
+        const costTier=/return ([A-Za-z_$][\w$]*)\.has\([\s\S]{0,120}?\)\?([A-Za-z_$][\w$]*|[\d.e+]+):([A-Za-z_$][\w$]*)\[/.exec(source);
+        if(!costTier)fail('强化阶位费用缺失');
+        const specialSet=new RegExp(escape(costTier[1])+'=new Set\\(\\[([\\d,]+)\\]\\)').exec(source);
+        if(!specialSet)fail('强化特例物品缺失');
+        const skillFactor=/1\+([A-Za-z_$][\w$]*)\*\([A-Za-z_$][\w$]*\([^)]*skills\.enhancing/.exec(source);
+        if(!skillFactor)fail('强化技能加成缺失');
+        const masteryCap=/Math\.min\(1\+([A-Za-z_$][\w$]*|[\d.e+]+),[\s\S]{0,80}?"enhance"/.exec(source);
+        if(!masteryCap)fail('强化精通上限缺失');
+        const tickMatch=/xpBase,([A-Za-z_$][\w$]*)=(\d+);function xD/.exec(source);
+        if(!tickMatch)fail('强化动作耗时缺失');
+        const floorMatch=/Math\.max\(([A-Za-z_$][\w$]*),1-[A-Za-z_$][\w$]*\*([A-Za-z_$][\w$]*)\)/.exec(source);
+        if(!floorMatch)fail('强化基础概率缺失');
+        const essenceRate=/enhanceGoldPerEssence:(\d+(?:\.\d+)?)/.exec(source);
+        if(!essenceRate)fail('强化精华折算缺失');
+        const tierCost=sourceArray(costTier[3]),rarityCost=sourceArray(costTable[3]);
+        const stepWeights=sourceArray(pointsFormula[2]),tierWeights=sourceArray(pointsFormula[3]),rarityWeights=sourceArray(pointsFormula[4]);
+        const maxPlus=configValue('maxPlus'),maxSteps=sourceNumber(maxStepsMatch[2]),fallFrom=configValue('fallFrom');
+        const maxTotalPoints=(()=>{let total=0;for(const tierWeight of tierWeights)for(const rarityWeight of rarityWeights)for(const stepWeight of stepWeights)total+=Math.max(pointsToken(pointsFormula[5]),Math.round(tierWeight*rarityWeight*stepWeight/pointsToken(pointsFormula[6])));return total;})();
+        forge={model:'1229',maxPlus,maxPlusScored:pointsToken(pointsFormula[1]),loggedMaxPlus:Math.max(maxSteps,maxPlus),stepWeights,tierWeights,rarityWeights,divisor:pointsToken(pointsFormula[6]),minPoints:pointsToken(pointsFormula[5]),tierLevelThresholds:sourceArray(tierTable[3]),defaultTier:/^[\d.]/.test(tierTable[2])?Number(tierTable[2]):sourceNumber(tierTable[2]),maxTotalPoints,
+            baseSuccessReductionPerPlus:sourceNumber(floorMatch[2]),minBaseSuccess:sourceNumber(floorMatch[1]),successTail:null,attemptTicks:Number(tickMatch[2]),successBonusPerSkillLevel:sourceNumber(skillFactor[1]),maxMasteryMultiplier:1+(/^[\d.]/.test(masteryCap[1])?Number(masteryCap[1]):sourceNumber(masteryCap[1])),houseBonusEnabled:true,
+            fallFrom,fallOddsStart:configValue('fallOddsStart'),fallOddsEnd:configValue('fallOddsEnd'),fallFlatFrom:configValue('fallFlatFrom'),boostShareFall:configValue('boostShareFall'),coreLift:configValue('coreLift'),
+            pityStep:configValue('pityStep'),pityMaxLift:configValue('pityMaxLift'),pityCap:configValue('pityCap'),
+            goldUnit:configValue('fallGoldUnit'),goldGrowth:configValue('fallGoldGrowth'),goldMultHigh:configValue('goldMultHigh'),essenceShareHigh:configValue('essenceShareHigh'),goldPerEssence:Number(essenceRate[1]),shardsRef:configValue('fallShardsRef'),shardsGrowth:configValue('fallShardsGrowth'),essenceGrowth:configValue('fallEssenceGrowth'),
+            shardPerPlus:3,shardsPerPlus:tierWeights.map(()=>3),goldTierWeights:tierCost,goldRarityWeights:rarityCost,tierCost,rarityCost,specialCost:/^[\d.]/.test(costTier[2])?Number(costTier[2]):sourceNumber(costTier[2]),specialItemIds:specialSet[1].split(',').map(Number),
+            shardItemId:forgeItemId('Voidshard'),essenceItemId:forgeItemId('Enhance essence'),coreItemId:forgeItemId('Colossus core'),protectionItemId:forgeItemId('Protection scroll'),
+            protectionMinPlus:configValue('protectFromMin'),protectionKeepUpTo:configValue('protectKeepUpTo'),coreMinPlus:1,
+            statPerPlus:configValue('statPerPlus'),statPerPlusKnee:configValue('statPerPlusKnee'),statPerPlusHigh:configValue('statPerPlusHigh')};
         }
         const skills=read('Bc').filter(skill=>skill!=='alchemy'),skillNames=read('xz'),rarityNames=read('Se');
         const release=/^\[\{version:("(?:[^"\\]|\\.)*")/.exec(initializer('Pl'));if(!release)fail('当前版本记录缺失');
