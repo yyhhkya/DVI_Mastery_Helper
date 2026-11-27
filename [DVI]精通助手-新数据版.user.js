@@ -2,7 +2,7 @@
 // @name         [DVI]精通助手
 // @namespace    https://deepveinidle.com/
 // @version      1.2.3
-// @author       SHIIN
+// @author       Yy
 // @description  精通点快捷助手
 // @match        https://deepveinidle.com/*
 // @match        https://www.deepveinidle.com/*
