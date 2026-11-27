@@ -46,6 +46,7 @@ Deep Vein Idle（DVI）的油猴单文件插件，游戏数据全部在运行时
 - 核心逻辑可离线测试：抽出 `(function (root, factory) {` 到 `const CORE = module.exports;` 之间的代码，配合一份从 bundle 提取出的数据 JSON 在 Node 里跑 `normalizeCharacter` / `planTasks`。
 - UI 与游戏联动只能实机验证：装进油猴、打开游戏页、看控制台报错。
 - 单文件很大，禁止整体格式化或压缩；改动只动相关行，保留原有注释和压缩风格。
+- 每次改动插件都要升版本号：`@version` 和 `PLUGIN_VERSION` 两处同步 +1（默认 patch，如 1.2.4 → 1.2.5），保持完全一致；只改文档不用升。
 
 ## Git 规范
 
