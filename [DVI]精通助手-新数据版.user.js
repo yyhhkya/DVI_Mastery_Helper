@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [DVI]精通助手
 // @namespace    https://deepveinidle.com/
-// @version      1.2.6
+// @version      1.2.7
 // @author       SHIIN, Yy
 // @description  精通点快捷助手
 // @match        https://deepveinidle.com/*
@@ -19,7 +19,7 @@
 // 许可全文：https://creativecommons.org/licenses/by-nc-sa/4.0/
 (function () {
 "use strict";
-const PLUGIN_VERSION = '1.2.6';
+const PLUGIN_VERSION = '1.2.7';
 // 本分支不跟随原作者脚本自动更新；发布到自己的 Greasyfork 后再改为 true 并替换为对应脚本 ID
 const PLUGIN_SELF_UPDATE = false;
 const module = { exports: {} };
@@ -2829,7 +2829,7 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
     let character = null, identity = '', live = false, lastSync = 0, availablePoints = null;
     let presenceBusy = false;
     const presenceDays = new Map();
-    let plan = { tasks:[], summary:{} }, active = null, complete = false, skipped = new Set();
+    let plan = { tasks:[], summary:{} }, active = null, complete = false, skipped = new Set(), clearCachePending = false;
     const routeCache = new Map(), marketBooks = new Map(), marketAsked = new Map(), routePages = {route:0,hidden:0};
     const PAGE_SIZE = 50;
     const MARKET_TTL = 60000, MARKET_BATCH_INTERVAL = 15000;
@@ -4144,7 +4144,7 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
         return `<div class="stats ${className}"><div><small>可用精通</small>${totals[0]}</div><div><small>精通已得</small>${totals[1]}</div><div><small>可做任务</small>${totals[2]}</div></div>`;
     }
     function settingsHTML() {
-        return `<div class="settings">${statsHTML('stats-settings')}${settingControls.map(([action,key,label]) => `<label><span>${label}</span><input type="checkbox" data-action="${action}" ${prefs[key] ? 'checked' : ''}></label>`).join('')}<div class="actions"><button data-action="prices">刷新行情</button><button data-action="import">导入角色</button><button data-action="reset">贴合任务面板</button></div><small class="muted">${esc(quoteStatus())}</small></div>`;
+        return `<div class="settings">${statsHTML('stats-settings')}${settingControls.map(([action,key,label]) => `<label><span>${label}</span><input type="checkbox" data-action="${action}" ${prefs[key] ? 'checked' : ''}></label>`).join('')}<div class="actions"><button data-action="prices">刷新行情</button><button data-action="import">导入角色</button><button data-action="reset">贴合任务面板</button><button data-action="clear-cache">${clearCachePending ? '再点一次确认清除' : '清除数据缓存'}</button></div><small class="muted">${esc(quoteStatus())}</small></div>`;
     }
     const opinionDateFormat = new Intl.DateTimeFormat('zh-CN',{dateStyle:'short',timeStyle:'short'});
     const opinionDate = value => { const time = Date.parse(value); return Number.isFinite(time) ? opinionDateFormat.format(time) : ''; };
@@ -4493,6 +4493,19 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
                 if (action === 'next' || action === 'skip') { nextTask(action === 'skip'); return; }
                 if (action === 'reset') { prefs.docked = true; savePrefs(); scheduleLayout(); return; }
                 if (action === 'import') { q('[data-file]', shadow).click(); return; }
+                if (action === 'clear-cache') {
+                    if (!clearCachePending) {
+                        clearCachePending = true; render();
+                        setTimeout(() => { if (!disposed && clearCachePending) { clearCachePending = false; render(); } }, 6000);
+                        return;
+                    }
+                    clearCachePending = false;
+                    if (!catalogState.clearCache) { notify('数据加载器不可用，请刷新页面后重试', true); return; }
+                    catalogState.clearCache();
+                    notify('已清除数据缓存，正在重新解析游戏数据');
+                    render();
+                    return;
+                }
                 if (busy) return;
                 busy = true; ownsBusy = true; button.disabled = true;
                 if (action === 'sync' && !await monitorTick(true)) notify('暂未同步，稍后自动重试', true);
@@ -5147,7 +5160,7 @@ function startMasteryAssistant(CORE, LOADER) {
         retained = host.__DVI_MASTERY_HELPER__?.handoff?.() || retained;
         const sockets = [...releaseSockets(),...(retained?.sockets || [])];
         updater?.dispose(); updater = startPluginUpdates(PLUGIN_VERSION);
-        const options = {verified,retry:() => reloadSource(sourceTarget || activeSource,true)};
+        const options = {verified,retry:() => reloadSource(sourceTarget || activeSource,true),clearCache:() => { try { sessionStorage.removeItem(CACHE); } catch (_) {} preparedSource = null; failedSource = null; reloadSource(sourceTarget || activeSource,true); }};
         const uniqueSockets = [...new Map(sockets.map(entry => [entry.socket,entry])).values()];
         try {
             const helper = bootMasteryAssistant(CORE,data,uniqueSockets,updater,retained,options);
