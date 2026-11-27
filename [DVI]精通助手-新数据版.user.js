@@ -2,7 +2,7 @@
 // @name         [DVI]精通助手
 // @namespace    https://deepveinidle.com/
 // @version      1.2.3
-// @author       Yy
+// @author       SHIIN, Yy
 // @description  精通点快捷助手
 // @match        https://deepveinidle.com/*
 // @match        https://www.deepveinidle.com/*
@@ -12,10 +12,13 @@
 // @sandbox      raw
 // @inject-into  page
 // @license      CC-BY-NC-SA-4.0
+// @copyright    原作 SHIIN，修改版 Yy；许可 CC BY-NC-SA 4.0
 // @noframes
 // @downloadURL https://update.greasyfork.org/scripts/601366/%5BDVI%5D%E7%B2%BE%E9%80%9A%E5%8A%A9%E6%89%8B.user.js
 // @updateURL https://update.greasyfork.org/scripts/601366/%5BDVI%5D%E7%B2%BE%E9%80%9A%E5%8A%A9%E6%89%8B.meta.js
 // ==/UserScript==
+// 本脚本基于 SHIIN 的 [DVI]精通助手 修改而成，原许可 CC BY-NC-SA 4.0
+// 许可全文：https://creativecommons.org/licenses/by-nc-sa/4.0/
 (function () {
 "use strict";
 const PLUGIN_VERSION = '1.2.3';
