@@ -14,14 +14,14 @@
 // @license      CC-BY-NC-SA-4.0
 // @copyright    原作 SHIIN，修改版 Yy；许可 CC BY-NC-SA 4.0
 // @noframes
-// @downloadURL https://update.greasyfork.org/scripts/601366/%5BDVI%5D%E7%B2%BE%E9%80%9A%E5%8A%A9%E6%89%8B.user.js
-// @updateURL https://update.greasyfork.org/scripts/601366/%5BDVI%5D%E7%B2%BE%E9%80%9A%E5%8A%A9%E6%89%8B.meta.js
 // ==/UserScript==
 // 本脚本基于 SHIIN 的 [DVI]精通助手 修改而成，原许可 CC BY-NC-SA 4.0
 // 许可全文：https://creativecommons.org/licenses/by-nc-sa/4.0/
 (function () {
 "use strict";
 const PLUGIN_VERSION = '1.2.3';
+// 本分支不跟随原作者脚本自动更新；发布到自己的 Greasyfork 后再改为 true 并替换为对应脚本 ID
+const PLUGIN_SELF_UPDATE = false;
 const module = { exports: {} };
 (function (root, factory) {
     'use strict';
@@ -2536,6 +2536,7 @@ const GAME_DATA_LOADER = module.exports;
 
 function startPluginUpdates(version) {
     'use strict';
+    if (!PLUGIN_SELF_UPDATE) return {check:Function.prototype,dispose:Function.prototype};
     const host = typeof unsafeWindow === 'object' ? unsafeWindow : globalThis, KEY = '__DVI_MASTERY_UPDATER__';
     try { host[KEY]?.dispose(); } catch (_) {}
     const abort = new AbortController();
