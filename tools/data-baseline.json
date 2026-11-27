@@ -1,0 +1,49 @@
+{
+  "thresholds": [
+    1,
+    10,
+    100,
+    1000,
+    10000,
+    100000,
+    1000000,
+    10000000
+  ],
+  "incrementPoints": [
+    1,
+    1,
+    3,
+    10,
+    35,
+    120,
+    420,
+    1500
+  ],
+  "rarityMultipliers": [
+    1,
+    3,
+    10,
+    30,
+    100
+  ],
+  "petFirst": 1000,
+  "excludedItemIds": [
+    200,
+    70,
+    701,
+    702,
+    703,
+    704,
+    705
+  ],
+  "toolLuckByRarity": [
+    0,
+    0.25,
+    0.75,
+    2,
+    5
+  ],
+  "combatPetChance": 0.000002,
+  "toolPlusPerLevel": 0.06,
+  "fireworkPowderId": 700
+}
