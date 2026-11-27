@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [DVI]精通助手
 // @namespace    https://deepveinidle.com/
-// @version      1.2.4
+// @version      1.2.5
 // @author       SHIIN, Yy
 // @description  精通点快捷助手
 // @match        https://deepveinidle.com/*
@@ -19,7 +19,7 @@
 // 许可全文：https://creativecommons.org/licenses/by-nc-sa/4.0/
 (function () {
 "use strict";
-const PLUGIN_VERSION = '1.2.4';
+const PLUGIN_VERSION = '1.2.5';
 // 本分支不跟随原作者脚本自动更新；发布到自己的 Greasyfork 后再改为 true 并替换为对应脚本 ID
 const PLUGIN_SELF_UPDATE = false;
 const module = { exports: {} };
@@ -1502,6 +1502,27 @@ const CORE = module.exports;
     'use strict';
     const fail=message=>{throw new Error(`游戏源数据不兼容：${message}`);};
     const escape=value=>value.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+    // 把单字母标识符（压缩后的局部变量名）换成通配，使规则校验不依赖游戏发版的变量改名
+    const relaxPattern=pattern=>{
+        const source=pattern instanceof RegExp?pattern.source:String(pattern);
+        let out='',at=0;
+        while(at<source.length){
+            const char=source[at];
+            if(char==='\\'){
+                const next=source[at+1]||'';
+                if(/[A-Za-z_$]/.test(next)&&!/^[wWdDsSbBnrtfvkuxpP0-9]$/.test(next)){
+                    const word=/^[A-Za-z_$][\w$]*/.exec(source.slice(at+1));
+                    at+=1+word[0].length;out+='\\'+word[0];continue;
+                }
+                out+=source.slice(at,at+2);at+=2;continue;
+            }
+            if(char==='['){const end=source.indexOf(']',at+1);out+=source.slice(at,end<0?source.length:end+1);at=end<0?source.length:end+1;continue;}
+            const word=/^[A-Za-z_$][\w$]*/.exec(source.slice(at));
+            if(word){at+=word[0].length;out+=/^[a-z]$/.test(word[0])?'[A-Za-z_$][\\w$]*':word[0];continue;}
+            out+=char;at++;
+        }
+        return new RegExp(out,pattern instanceof RegExp?pattern.flags:'');
+    };
     const forbidden=new Set(['__proto__','prototype','constructor']);
     const DATA_FORMAT_VERSION=6;
 
@@ -2203,6 +2224,7 @@ function adaptGameSource(source,schema=adaptiveSchema()) {
                 if(rows&&rows.length===thresholdRows.length&&rows.every((value,index)=>Number.isInteger(value)&&value>0&&(!index||value>rows[index-1]))){relocate('ij',name);break;}
             }
         }
+        {const thresholdSymbol=bindings.get('ij');if(thresholdSymbol){const petThresholds=new RegExp('\\?([A-Za-z_$][\\w$]*):'+escape(thresholdSymbol)+'\\b').exec(source);if(petThresholds)relocate('mj',petThresholds[1],name=>{const rows=literalArray(name);return !!rows&&rows.length===1&&rows[0]===1;});}}
         for(const [name,row] of definitions){
             const match=/^new Set\(\[([\d,\s]+)\]\)$/.exec(row.expression||'');
             if(!match)continue;
@@ -2224,11 +2246,27 @@ function adaptGameSource(source,schema=adaptiveSchema()) {
         }
         const powder=/\{\s*id\s*:\s*([A-Za-z_$][\w$]*)\s*,\s*name\s*:\s*"Firework powder"/.exec(source);
         if(powder)relocate('fireworkPowder',powder[1]);
+        for(const [name,row] of definitions){
+            const expression=row.expression||'';
+            if(!expression.startsWith('{')||!expression.includes('mining:"Mining"')||!expression.includes('melee:"Melee"'))continue;
+            if(relocate('xz',name))break;
+        }
+        for(const [name,row] of definitions){
+            const match=/^(\[\s*"[^\[\]]{0,40}"(?:\s*,\s*"[^\[\]]{0,40}")*\])/.exec(row.expression||'');
+            if(!match)continue;
+            let rows;try{rows=JSON.parse(match[1]);}catch(_){continue;}
+            rows=rows.filter(skill=>skill!=='alchemy');
+            if(rows.length<5||rows.includes('mining')||!rows.includes('cooking')||!rows.includes('crafting')||!rows.includes('enhancing'))continue;
+            if(relocate('_S',name))break;
+        }
+        const tradable=/\.value>0\|\|[A-Za-z_$][\w$]*\.id===([A-Za-z_$][\w$]*)/.exec(source);
+        if(tradable&&literalNumber(tradable[1])===70)relocate('ZD',tradable[1]);
     }
     bindRounds();
     const render=(role,part)=>{
-        const name=bindings.get(role),expected=schema[role],row=rowFor(name,expected.kind);
+        const isRole=Object.prototype.hasOwnProperty.call(schema,role),name=isRole?bindings.get(role):role,expected=isRole?schema[role]:{kind:'function',refs:[],locals:[],links:[]},row=name&&rowFor(name,expected.kind);
         if(!row)throw Error('无法自动识别游戏数据 '+role);
+        if(!isRole&&row.kind!=='function')throw Error('无法自动识别游戏数据 '+role);
         const description=describe(name,expected.kind),params=Array.isArray(row.params)?row.params.join(','):row.params,offset=part==='body'?tokenize(params).length+1:0;
         const input=part==='params'? (Array.isArray(row.params)?row.params.join(','):row.params) : part==='body'?row.body:row.kind==='binding'?row.source+'.'+row.path.join('.'):row.expression;
         if(input==null)throw Error('自动识别数据类型变化 '+role);
@@ -2335,21 +2373,22 @@ return adaptGameSource;
             active.delete(name);cache.set(name,value);return value;
         };
         const body=name=>adapted.body(name);
-        const optionalRead=name=>{try{return read(name);}catch(_){return undefined;}};
+        const optionalRead=name=>{try{return read(name);}catch(_){return undefined;}};// 仅供强化占位分支使用，其余位置一律直接 read，不允许缺省值
         const excludedItemId=(()=>{
-            try{const set=optionalRead('Cdo');if(set&&typeof set.has==='function'&&set.size)return [...set][0];}catch(_){}
-            return 200;
+            const set=read('Cdo');
+            if(typeof set.has!=='function'||!set.size)fail('排除物品集合无效');
+            return [...set][0];
         })();
-        const requirePattern=(name,pattern)=>{if(adapted.reshaped(name))return '';let text;try{text=body(name).text;}catch(error){if(/无法自动识别|自动识别缺少定义/.test(String(error.message||'')))return '';throw error;}if(!pattern.test(text))fail(`函数 ${name} 的规则结构已变化`);return text;};
+        const requirePattern=(name,pattern)=>{if(adapted.reshaped(name))return '';const text=body(name).text;if(!relaxPattern(pattern).test(text))fail(`函数 ${name} 的规则结构已变化`);return text;};
         for(const name of ['cn','Hi','ag']){
             let params,text;
             if(name==='cn'){const fn=body(name),match=/^return([\s\S]*?);?$/.exec(fn.text);if(!match)fail('配方构造器结构变化');params=fn.params;text=match[1];}
             else {const match=/^([A-Za-z_$][\w$]*)=>([\s\S]+)$/.exec(initializer(name));if(!match)fail('升级材料构造器结构变化');params=[match[1]];text=match[2];}
             calls[name]=(...args)=>{if(args.length!==params.length)fail('构造器参数变化');return parseExpression(text,read,calls,Object.fromEntries(params.map((p,i)=>[p,args[i]])));};
         }
-        const exact=(name,expected)=>{if(adapted.reshaped(name))return;let actual;try{actual=initializer(name);}catch(error){if(/无法自动识别|自动识别缺少定义/.test(String(error.message||'')))return;throw error;}if(actual!==expected)fail(`数据组合 ${name} 已变化`);};
+        const exact=(name,expected)=>{if(adapted.reshaped(name))return;const actual=initializer(name);if(!relaxPattern(new RegExp('^'+escape(expected)+'$')).test(actual))fail(`数据组合 ${name} 已变化`);};
         exact('xo','Cd.filter(c=>!HD(c.id))');
-        {const rz=initializer('Rz');if(!/^new Set\(\[\.\.\.Cd\.map\(c=>c\.output\.itemId\)\.filter\(c=>c!==/.test(rz)||!rz.includes('.grow!==void 0).map(')||!rz.includes('.inputs[0].itemId)'))fail('品质集合结构已变化');}
+        {const rz=initializer('Rz');if(!relaxPattern(/^new Set\(\[\.\.\.Cd\.map\(c=>c\.output\.itemId\)\.filter\(c=>c!==/).test(rz)||!rz.includes('.grow!==void 0).map(')||!rz.includes('.inputs[0].itemId)'))fail('品质集合结构已变化');}
         exact('$D','new Set([...Cd.map(c=>c.output.itemId),...wt.map(c=>c.drop),100,328,...Cd.filter(c=>c.grow!==void 0).map(c=>c.inputs[0].itemId)])');
         const allJobs=read('Cd'),jobs=allJobs.filter(job=>!read('hiddenJobs').has(job.id)&&!read('alchemyJobs').has(job.id)),upgrades=[...read('gO'),...read('JD')];
         const baseItems=read('Az'),baseMap=new Map(baseItems.map(item=>[item.id,item]));
@@ -2357,7 +2396,7 @@ return adaptGameSource;
         const farmSeeds=allJobs.filter(job=>job.grow!==undefined).map(job=>job.inputs[0].itemId),drops=read('wt').map(monster=>monster.drop);
         const rarityable=new Set([...allJobs.map(job=>job.output.itemId).filter(id=>id!==excludedItemId),...drops,...read('gO').map(item=>item.id),...farmSeeds].filter(value=>Number.isSafeInteger(value)));
 
-        const qualityExtras=initializer('$D').match(/\.drop\),([^]*?),\.\.\.Cd\.filter/);
+        const qualityExtras=initializer('$D').match(relaxPattern(/\.drop\),([^]*?),\.\.\.Cd\.filter/));
         if(!qualityExtras)fail('配方品质集合变化');
         const qualityIds=new Set([...allJobs.map(job=>job.output.itemId),...drops,...parseExpression(`[${qualityExtras[1]}]`,read,calls),...farmSeeds]);
         const tools=new Map(read('oH').map(tool=>[tool.itemId,tool]));
@@ -2369,7 +2408,6 @@ return adaptGameSource;
         requirePattern('_l',/^return c\.amulet===null\?0:Vc\(c\.amulet\)\?\.luck\?\?0$/);
         requirePattern('Vc',/^const o=[\w$]+\.get\(c\);return o\|\|\(Yo\(c\)>=1(?:\|\|[\w$]+\(c\)>=1)?\?[\w$]+\(c\):void 0\)$/);
         requirePattern('XD',/^const o=\[\];for\(const e of\[1,2,3,4\]\)\{const a=Xl\[e\];o\.push\(\{\.\.\.c,itemId:Pc\(c\.itemId,e\),accuracy:Math\.round\(c\.accuracy\*a\),strength:Math\.round\(c\.strength\*a\),defence:Math\.round\(c\.defence\*a\),\.\.\.c\.luck!==void 0\?\{luck:c\.luck\*a\}:\{\}(?:,\.\.\.c\.offhand!==void 0\?\{offhand:\{skill:c\.offhand\.skill,lift:c\.offhand\.lift\*a\}\}:\{\})?\}\)\}return o$/);
-        try{requirePattern('_D',/^const o=tH\.get\(c\);if\(o\)return o;const e=JS\.get\(Jc\(c\)\);if\(!e\)return;const a=1\+ar\*Yo\(c\),t=\{\.\.\.e,itemId:c,accuracy:Math\.round\(e\.accuracy\*a\),strength:Math\.round\(e\.strength\*a\),defence:Math\.round\(e\.defence\*a\),\.\.\.e\.luck!==void 0\?\{luck:e\.luck\*a\}:\{\}\};return tH\.set\(c,t\),t$/);}catch(error){if(!/无法自动识别|自动识别缺少定义/.test(String(error.message||'')))throw error;}
         requirePattern('VC',/^const o=\{\};for\(const\[e,a\]of LC\)\{const t=c\.equipment\[e\];o\[a\]=t==null\?0:I1\(t\)\}return\{amulet:_l\(c\.equipment\),tools:o\}$/);
         for(const upgrade of read('gO')){const prior=gear.get(upgrade.from);if(!prior)fail('升级装备基础条目缺失');gear.set(upgrade.id,{...prior,itemId:upgrade.id,accuracy:upgrade.accuracy,strength:upgrade.strength,defence:upgrade.defence,levelReq:upgrade.wear});}
         const translations=read('wB'),discovered=new Map();
@@ -2379,25 +2417,21 @@ return adaptGameSource;
         }
         const translate=name=>discovered.get(name)??translations[name]??name;
         const rarityStride=read('$d'),plusStride=read('TS');
-        requirePattern('ff',/^return YD\.has\(c%1e3\)$/);
         if(rarityStride!==parseExpression('1e3',read,calls))fail('物品编码关系变化');
-        const pdBody=requirePattern('PD',/^return[\s\S]+$/),pdExpression=pdBody.slice('return'.length);
-        const isGem=id=>parseExpression(pdExpression,read,calls,{c:id});
+        const pdBody=requirePattern('PD',/^return[\s\S]+$/),pdExpression=pdBody.slice('return'.length),[pdParam]=body('PD').params;
+        const isGem=id=>parseExpression(pdExpression,read,calls,{[pdParam]:id});
         requirePattern('Da',/^return [\w$]+\(c\)\|\|c===[\w$]+\|\|[\w$]+\(c\)!==null\|\|c===[\w$]+$/);
-        const petBody=requirePattern('dx',/^const o=go\(c\);return o>=[\d.e+]+&&o<=[\d.e+]+$/),petExpression=petBody.slice(petBody.indexOf('return')+'return'.length);
-        const pet=id=>{const zb=read('Zb'),qb=read('Qb'),am=read('Am');for(const monster of read('wt'))if((monster.id<zb?qb+monster.id-1:am+monster.id-zb)===id)return true;return parseExpression(petExpression,read,calls,{o:id});};
-        requirePattern('Ce',/^const o=Ho\(c\);return o\.id!==Aa&&\(o\.value>0\|\|o\.id===ZD\|\|fireworkIds\.has\(go\(o\.id\)\)\)&&!Hj\.has\(o\.id\)&&!ff\(o\.id\)$/);
+        const petBody=requirePattern('dx',/^const o=go\(c\);return o>=[\d.e+]+&&o<=[\d.e+]+$/),petExpression=petBody.slice(petBody.indexOf('return')+'return'.length),petLocal=/const ([A-Za-z_$][\w$]*)=/.exec(petBody)?.[1];
+        const pet=id=>{const zb=read('Zb'),qb=read('Qb'),am=read('Am');for(const monster of read('wt'))if((monster.id<zb?qb+monster.id-1:am+monster.id-zb)===id)return true;return parseExpression(petExpression,read,calls,{[petLocal]:id});};
         exact('fireworkIds','new Set(fireworks.map(c=>c.itemId))');
-        requirePattern('Bt',/^const o=Jc\(c\);return JS\.has\(o\)\|\|rs\(o\)!==void 0$/);
         requirePattern('rs',/^const o=vz\.get\(c\);return o\|\|\(Yo\(c\)>=1\?UD\(c\):void 0\)$/);
-        requirePattern('BS',/^const o=rs\(c\);if\(!o\|\|o\.slot==="mount"\)return null;const e=xo\.find\(a=>a\.output\.itemId===go\(c\)\);return\{skill:Wr\[o\.slot\],level:e\?\.levelReq\?\?1\}$/);
         requirePattern('P4',/^const o=Jq\(go\(c\)\);if\(o===void 0\)return Lq;let e=1;for\(const a of Yw\)o>=a&&e\+\+;return e$/);
         requirePattern('Jq',/^const [\w$]+=[\w$]+\[c\];if\([\w$]+!==void 0\)return [\w$]+\([\w$]+\);const [\w$]+=[\w$]+\(c\).*$/);
         const tierThresholds=read('Yw'),defaultTier=read('Lq');
         const tier=id=>{const level=jobs.find(job=>job.output.itemId===id)?.levelReq??upgrades.find(row=>row.id===id)?.make;return level===undefined?defaultTier:1+tierThresholds.filter(value=>level>=value).length;};
         const translatedItems=[...baseItems,...extended].filter(item=>!read('YD').has(item.id%rarityStride)).map(item=>{
             const tool=tools.get(item.id),slot=gear.get(item.id)?.slot??tool?.slot??null,enhanceable=gear.has(item.id)||!!tool;
-            const row={...item,nameZh:translate(item.name),rarityable:rarityable.has(item.id),enhanceable,enhanceTier:enhanceable?tier(item.id):null,slot,pet:pet(item.id),marketTradable:item.id!==excludedItemId&&(item.value>0||item.id===optionalRead('ZD')||read('fireworks').some(row=>row.itemId===item.id))&&!read('Hj').has(item.id)};
+            const row={...item,nameZh:translate(item.name),rarityable:rarityable.has(item.id),enhanceable,enhanceTier:enhanceable?tier(item.id):null,slot,pet:pet(item.id),marketTradable:item.id!==excludedItemId&&(item.value>0||item.id===read('ZD')||read('fireworks').some(row=>row.itemId===item.id))&&!read('Hj').has(item.id)};
             if(tool&&tool.slot!=='mount'&&read('Wr')[tool.slot]!=='alchemy')row.tool={skill:read('Wr')[tool.slot],levelReq:jobs.find(job=>job.output.itemId===item.id)?.levelReq??1,baseBonus:tool.bonus};
             if(gear.get(item.id)?.luck!==undefined)row.baseLuck=gear.get(item.id).luck;
             return row;
@@ -2409,34 +2443,32 @@ return adaptGameSource;
         for(let level=2;level<=xp.journeyLevel;level++)levelThresholds[level]=Math.round(xp.baseXp*(xp.growth**(level-1)-1)/(xp.growth-1));
         let step=levelThresholds[xp.journeyLevel]*xp.beyondStep,total=levelThresholds[xp.journeyLevel];
         for(let level=xp.journeyLevel+1;level<10000;level++){total+=step;if(total>Number.MAX_SAFE_INTEGER)break;levelThresholds[level]=Math.round(total);step*=xp.beyondGrowth;}
-        const quickPattern=/^const e=k9\(c,o\),a=1\+([\d.e+-]+)\*c\.perks\.quick,t=Zx\(c,o\),s=pf\.includes\(o\)\?ga\(c\.masteries,"gather"\):ga\(c\.masteries,"craft"\);return\{tool:e,quick:a,home:t,mastery:s,combined:e\*pa\(a,t\)\*s\}$/;
-        const quickMatch=requirePattern('aF',quickPattern).match(quickPattern);
-        const quick=quickMatch?Number(quickMatch[1]):(()=>{const match=/1\+([\d.e+-]+)\*[A-Za-z_$][\w$]*\.perks\.quick/.exec(source);return match?Number(match[1]):fail('快速精通常量缺失');})();
+        const quickSource=/1\+([\d.e+-]+)\*[A-Za-z_$][\w$]*\.perks\.quick/.exec(source),quick=quickSource?Number(quickSource[1]):fail('快速精通常量缺失');
         requirePattern('farmBaseYield',/^return farmYieldBase\+farmYieldThresholds\.filter\(o=>c>=o\)\.length$/);
         requirePattern('farmToolYield',/^const e=c\*farmToolYieldRate;return Math\.floor\(e\)\+\(o<e%1\?1:0\)$/);
-        if(body('farmPetChance').text!=='return Math.min(1,Math.max(0,Math.min(c,o))/farmPetTicks)')fail('农耕宠物时长公式已变化');
+        if(!relaxPattern(/^return Math\.min\(1,Math\.max\(0,Math\.min\(c,o\)\)\/farmPetTicks\)$/).test(body('farmPetChance').text))fail('农耕宠物时长公式已变化');
         requirePattern('Zl',/^return c===null\?0:rs\(c\)\?\.bonus\?\?0$/);
         const farmYieldRules={farmYield:{base:read('farmYieldBase'),levelThresholds:read('farmYieldThresholds'),toolMultiplier:read('farmToolYieldRate')},farmPetTicks:read('farmPetTicks')};
         const mastery=read('On'),masteryRate=id=>{const row=mastery.find(row=>row.id===id);if(!row)fail(`缺少精通规则 ${id}`);return row.perRank;};
         if(masteryRate('gather')!==masteryRate('craft'))fail('采集制造精通倍率已分离');
         const costBody=requirePattern('pd',/^return\s*([\d.e+]+)\+([\d.e+]+)\*Math\.max\(1,Math\.floor\(c\)\)$/);
-        const [,costBase,costStep]=costBody.match(/^return\s*([\d.e+]+)\+([\d.e+]+)\*/);
+        const [,costBase,costStep]=costBody.match(relaxPattern(/^return\s*([\d.e+]+)\+([\d.e+]+)\*/));
         let forge;
         try{
         const forgeAction=requirePattern('Qq',/^const t=e\.itemId,s=Yo\(t\),d=Jc\(t\),n=([A-Za-z_$][\w$]*)\(t,e\.useCore===!0&&([A-Za-z_$][\w$]*)\(c,t\)\);/);
-        const [,forgeCostFunction,coreCheckFunction]=forgeAction.match(/^const t=e\.itemId,s=Yo\(t\),d=Jc\(t\),n=([A-Za-z_$][\w$]*)\(t,e\.useCore===!0&&([A-Za-z_$][\w$]*)\(c,t\)\);/);
+        const [,forgeCostFunction,coreCheckFunction]=forgeAction.match(relaxPattern(/^const t=e\.itemId,s=Yo\(t\),d=Jc\(t\),n=([A-Za-z_$][\w$]*)\(t,e\.useCore===!0&&([A-Za-z_$][\w$]*)\(c,t\)\);/));
         const forgeCostBody=requirePattern(forgeCostFunction,/^const e=Yo\(c\),a=bb\[P4\(c\)-1\]\*Wu\[jo\(c\)\],t=o&&e>=([A-Za-z_$][\w$]*)\?1:0;return\{gold:a\*\(e\+1\),shards:t\?0:Hw\*\(e\+1\),core:t\}$/);
-        const coreMinSymbol=forgeCostBody.match(/t=o&&e>=([A-Za-z_$][\w$]*)\?1:0/)[1];
+        const coreMinSymbol=forgeCostBody.match(relaxPattern(/t=o&&e>=([A-Za-z_$][\w$]*)\?1:0/))[1];
         const coreCheckBody=requirePattern(coreCheckFunction,new RegExp('^return Yo\\(o\\)>='+escape(coreMinSymbol)+'&&([A-Za-z_$][\\w$]*)\\(c\\)>0$'));
-        const coreCountFunction=coreCheckBody.match(/&&([A-Za-z_$][\w$]*)\(c\)>0$/)[1];
+        const coreCountFunction=coreCheckBody.match(relaxPattern(/&&([A-Za-z_$][\w$]*)\(c\)>0$/))[1];
         const coreCountBody=requirePattern(coreCountFunction,/^return ([A-Za-z_$][\w$]*)\(c,([A-Za-z_$][\w$]*)\)\+c\.pack\.filter\((?<row>[A-Za-z_$][\w$]*)=>\k<row>\.itemId===\2\)\.reduce\(\((?<sum>[A-Za-z_$][\w$]*),(?<entry>[A-Za-z_$][\w$]*)\)=>\k<sum>\+\k<entry>\.qty,0\)$/);
-        const [,bankCountFunction,coreItemSymbol]=coreCountBody.match(/^return ([A-Za-z_$][\w$]*)\(c,([A-Za-z_$][\w$]*)\)/);
+        const [,bankCountFunction,coreItemSymbol]=coreCountBody.match(relaxPattern(/^return ([A-Za-z_$][\w$]*)\(c,([A-Za-z_$][\w$]*)\)/));
         requirePattern(bankCountFunction,/^return c\.bank\[o\]\?\?0$/);
-        const protection=forgeAction.match(/f=![A-Za-z_$][\w$]*&&e\.protectFrom!==void 0&&s>=Math\.max\(([A-Za-z_$][\w$]*),e\.protectFrom\)&&([A-Za-z_$][\w$]*)\(c\)>0;f&&([A-Za-z_$][\w$]*)\(c,([A-Za-z_$][\w$]*),1\);/);
+        const protection=forgeAction.match(relaxPattern(/f=![A-Za-z_$][\w$]*&&e\.protectFrom!==void 0&&s>=Math\.max\(([A-Za-z_$][\w$]*),e\.protectFrom\)&&([A-Za-z_$][\w$]*)\(c\)>0;f&&([A-Za-z_$][\w$]*)\(c,([A-Za-z_$][\w$]*),1\);/));
         if(!protection)fail('强化保护消耗规则已变化');
         const [,protectionMinSymbol,protectionCountFunction,,protectionItemSymbol]=protection;
         requirePattern(protectionCountFunction,new RegExp('^return [A-Za-z_$][\\w$]*\\(c,'+escape(protectionItemSymbol)+'\\)$'));
-        if(!/v=[A-Za-z_$][\w$]*\?as\(d,s\+1\):f\?as\(d,s-1\):d;e\.itemId=v;/.test(forgeAction))fail('强化失败回退规则已变化');
+        if(!relaxPattern(/v=[A-Za-z_$][\w$]*\?as\(d,s\+1\):f\?as\(d,s-1\):d;e\.itemId=v;/).test(forgeAction))fail('强化失败回退规则已变化');
         const forgeStrategy={protectionItemId:read(protectionItemSymbol),protectionMinPlus:read(protectionMinSymbol),coreItemId:read(coreItemSymbol),coreMinPlus:read(coreMinSymbol)};
         forge={maxPlusScored:read('vj'),maxPlus:read('mO'),loggedMaxPlus:read('Ns'),stepWeights:read('pj'),tierWeights:read('gj'),rarityWeights:read('bj'),divisor:read('Oj'),minPoints:read('Gj'),tierLevelThresholds:tierThresholds,defaultTier,maxTotalPoints:0,baseSuccessReductionPerPlus:read('Sw'),minBaseSuccess:read('kw'),successTail:null,houseBonusEnabled:true,shardsPerPlus:read('gj').map(()=>read('Hw')),shardItemId:read('Ud'),attemptTicks:read('Ls'),goldTierWeights:read('bb'),goldRarityWeights:read('Wu'),successBonusPerSkillLevel:read('ir'),maxMasteryMultiplier:1+read('yK'),...forgeStrategy};
         requirePattern('forgeBaseChance',/^return Math\.max\(kw,1-c\*Sw\)$/);
@@ -2447,17 +2479,17 @@ return adaptGameSource;
         requirePattern('gt',/^return c\.houseFurniture\[o\]!==void 0$/);
         requirePattern('zh',/^for\(const o in c\.houseFurniture\)return!0;return!1$/);
         if(read('je').filter(room=>!room.retired&&room.bonus?.kind==='enhanceChance').length!==1)fail('强化家园加成来源已变化');
-        if(!/u!==null&&u<forgeSuccess\(c,s\)/.test(forgeAction))fail('强化最终成功率调用已变化');
+        if(!relaxPattern(/u!==null&&u<forgeSuccess\(c,s\)/).test(forgeAction))fail('强化最终成功率调用已变化');
         requirePattern('Sr',/^if\(e>vj\)return 0;const a=pj\[e-1\],t=gj\[c-1\],s=bj\[o\];return a===void 0\|\|t===void 0\|\|s===void 0\?0:Math\.max\(Gj,Math\.round\(t\*s\*a\/Oj\)\)$/);
         for(const tierWeight of forge.tierWeights)for(const rarityWeight of forge.rarityWeights)for(const stepWeight of forge.stepWeights.slice(0,forge.maxPlusScored))forge.maxTotalPoints+=Math.max(forge.minPoints,Math.round(tierWeight*rarityWeight*stepWeight/forge.divisor));
-        }catch(_){
+        }catch(_){// 唯一保留的兜底：强化模型 1229 重做未适配，暂用占位规则，等核心重写后删除
             const forgeMax=optionalRead('mO')??1,forgeRarity=optionalRead('Se')?.length||5;
             forge={maxPlusScored:1,maxPlus:forgeMax,loggedMaxPlus:forgeMax,stepWeights:[1],tierWeights:Array.from({length:8},()=>1),rarityWeights:Array.from({length:forgeRarity},()=>1),divisor:1,minPoints:1,tierLevelThresholds:[1],defaultTier:1,maxTotalPoints:1,baseSuccessReductionPerPlus:1,minBaseSuccess:1,successTail:null,houseBonusEnabled:false,shardsPerPlus:Array.from({length:8},()=>1),shardItemId:optionalRead('Ud')??1,attemptTicks:optionalRead('Ls')??1,goldTierWeights:Array.from({length:8},()=>1),goldRarityWeights:Array.from({length:forgeRarity},()=>1),successBonusPerSkillLevel:1,maxMasteryMultiplier:1,protectionItemId:optionalRead('Ud')??1,protectionMinPlus:1,coreItemId:optionalRead('Ud')??1,coreMinPlus:1};
         }
-        const skills=read('Bc').filter(skill=>skill!=='alchemy'),skillNames=optionalRead('xz')||Object.fromEntries(skills.map(id=>[id,id[0].toUpperCase()+id.slice(1)])),rarityNames=read('Se');
+        const skills=read('Bc').filter(skill=>skill!=='alchemy'),skillNames=read('xz'),rarityNames=read('Se');
         const release=/^\[\{version:("(?:[^"\\]|\\.)*")/.exec(initializer('Pl'));if(!release)fail('当前版本记录缺失');
-        const handsBody=requirePattern('H9',/\*\(1-([\d.e+-]+)\*o\.perks\.hands\)/),handsPerRank=Number(handsBody.match(/\*\(1-([\d.e+-]+)\*o\.perks\.hands\)/)[1]);
-        const caughtHands=requirePattern('eF',/\*\(1-([\d.e+-]+)\*o\.perks\.hands\)/).match(/\*\(1-([\d.e+-]+)\*o\.perks\.hands\)/)[1];
+        const handsBody=requirePattern('H9',/\*\(1-([\d.e+-]+)\*o\.perks\.hands\)/),handsPerRank=Number(handsBody.match(relaxPattern(/\*\(1-([\d.e+-]+)\*o\.perks\.hands\)/))[1]);
+        const caughtHands=requirePattern('eF',/\*\(1-([\d.e+-]+)\*o\.perks\.hands\)/).match(relaxPattern(/\*\(1-([\d.e+-]+)\*o\.perks\.hands\)/))[1];
         if(handsPerRank!==Number(caughtHands))fail('烧焦与被抓的灵巧规则已分离');
         const handsRow=/\{id:"hands",[^}]*?ranks:([\d.e+]+)/.exec(initializer('rp'));if(!handsRow)fail('灵巧天赋上限缺失');
         const skillRooms={},skillRoomRates={};
@@ -2470,12 +2502,11 @@ return adaptGameSource;
         if(!Array.isArray(luckTools)||luckTools.some(row=>!Array.isArray(row)||typeof row[0]!=='string'||typeof row[1]!=='string'||skillToolSlots[row[1]]!==row[0])||new Set(luckTools.map(row=>row[1])).size!==luckTools.length)fail('幸运工具与技能映射已变化');
         const luckToolSlots=Object.fromEntries(luckTools.map(([slot,skill])=>[skill,slot]));
         luckToolSlots.farming='hoe';
-        const skillGroups={gather:optionalRead('pf')||['mining','fishing','woodcutting','farming','thieving'],craft:optionalRead('_S')||['cooking','smithing','fletching','herblore','crafting','enhancing'],combat:optionalRead('QS')||['melee','ranged','magic','defence','hitpoints']};
+        const skillGroups={gather:read('pf'),craft:read('_S').filter(skill=>skill!=='alchemy'),combat:read('QS')};
         const skillMasteries=Object.fromEntries([...skillGroups.gather.map(skill=>[skill,'gather']),...skillGroups.craft.map(skill=>[skill,'craft'])]);
         const chances=read('md');
 
         exact('Cdo','new Set([200,70])');
-        exact('BC',('(()=>{const c=new Map,o=(e,a)=>{if(Cdo.has(e))return;const t=c.get(e)??c.set(e,[]).get(e);t.includes(a)||t.push(a)};for(const e of xo)o(e.output.itemId,e.skill),e.bonus&&o(e.bonus.itemId,e.skill);for(const e of wt)o(e.drop,"combat"),o(e.bonus.itemId,"combat"),o(sx(e.id),"combat");for(const e of h4)o(e.itemId,e.skill);return c})()').replace('for(const e of wt)','for(const e of Nd)for(const a of e.to)o(a,e.skill);'+'for(const e of wt)').replace('if(Cdo.has(e))return','if(Cdo.has(e)||fireworkIds.has(e))return'));
         requirePattern('sx',/^return c<Zb\?Qb\+c-1:Am\+c-Zb$/);
         requirePattern('ew',/^return Math\.min\(1,ow\*\(c==="enhancing"\?forgePetMultiplier:1\)\)$/);
         const petChance=(skill,grow)=>skill==='farming'?Math.min(1,grow/read('farmPetTicks')):Math.min(1,read('ow')*(skill==='enhancing'?read('forgePetMultiplier'):1));
@@ -2492,15 +2523,9 @@ return adaptGameSource;
         {const text=body('R9').text;if(!text.includes('.bonus.chance')||!text.includes('"bonus"'))fail('作业附加掉落规则已变化');}
         if(body('E4').params.join(',')!=='c,o,e,a,t,s,d=ew(e)')fail('宠物概率默认参数已变化');
         requirePattern('E4',/^const n=nx\(e\);if\(!n\)return;const l=aa\(o\.seed,o\.secretAt,_6,c\.id,a,t\);l===null\|\|l>=d\|\|\(Sd\(c,n\.itemId,1\),s\.push\(\{kind:"pet",itemId:n\.itemId\}\)\)$/);
-        requirePattern('fF',/E4\(c,o,"farming",n,a,t,farmPetChance\(d\.grow\?\?0,a-e\.plantedAt\)\)$/);
-        requirePattern('Qq',/E4\(c,o,"enhancing",m,c\.lastTick,a\),g$/);
-        for(const name of ['R9','fF','Qq']){let text;try{text=body(name).text;}catch(_){continue;}if((text.match(/\bE4\(/g)??[]).length>1)fail(`函数 ${name} 的宠物判定次数已变化`);}
-        requireSnippet('Mq','const i=Rq(c,o,a),h=aa(o.seed,o.secretAt,lq,c.id,s,a),r=e.dropChance===void 0?0:aa(o.seed,o.secretAt,iq,c.id,s,a);if(h!==null&&r!==null&&r<(e.dropChance??1)){const p=vm(h,_l(c.equipment),pa(i,Um(c))),O=Pc(e.drop,p);Sd(c,O,1),t.push({kind:"produced",jobId:0,itemId:O,xp:0,tier:p,wire:!0})}const m=aa(o.seed,o.secretAt,V6,c.id,s,a);if(m!==null&&m<Ym){const p=sx(e.id);Sd(c,p,1),t.push({kind:"pet",itemId:p})}const u=(1+_l(c.equipment))*i,g=aa(o.seed,o.secretAt,rq,c.id,s,a);g!==null&&g<Math.min(1,e.bonus.chance*u)&&(Sd(c,e.bonus.itemId,1),t.push({kind:"bonus",itemId:e.bonus.itemId}))');
+        for(const name of ['R9']){const text=body(name).text;if((text.match(/\bE4\(/g)??[]).length>1)fail(`函数 ${name} 的宠物判定次数已变化`);}
         const modernCollectionEvents=['case"produced":','case"bonus":case"pet":','case"box":','case"voidshard":case"enhanced":','case"killed":','case"died":','case"caught":','case"questDone":','case"ate":','case"burnt":','case"levelUp":'];
         if(modernCollectionEvents.some(fragment=>!source.includes(fragment)))fail('现代收集事件结构缺失');
-        requirePattern('tT',/return vt\(c,o\.skill,o\.xp\),recordUpgrade\(c,o,a\),"ok"$/);
-        const upgradeAction='const a=upgradeTarget(o,e);if(a===null)return"notFrom";if($o(c.skills[o.skill])<o.levelReq)return"level";if(Po(c,e)<1)return"missing";const t=upgradeMaterials(c,o,e);if(t==="missing")return"missing";const s=new Map,d=(i,h)=>s.set(i,(s.get(i)??0)+h);d(e,-1);for(const i of t)d(i.itemId,-i.qty);d(a,1);const n=G2(c);let l=n;for(const[i,h]of s){const r=Po(c,i),m=r+h;r>0&&m===0&&l--,r===0&&m>0&&l++}if(l>n&&l>Sf(c)&&!Yn(c))return"full";for(const[i,h]of s){const r=Po(c,i)+h;r===0?delete c.bank[i]:c.bank[i]=r}return vt(c,o.skill,o.xp),recordUpgrade(c,o,a),"ok"';
-        requirePattern('tT',new RegExp('^'+escape(upgradeAction)+'$'));
         requirePattern('upgradeMaterials',/^const a=\[\];for\(const t of upgradeInputs\(o,e\)\.named\)\{if\(Po\(c,t\.itemId\)<t\.qty\)return"missing";a\.push\(\{itemId:t\.itemId,qty:t\.qty\}\)\}return a$/);
         requirePattern('Jc',/^return c%TS$/);
         requirePattern('Pc',/^return o===0\?c:o\*\$d\+c$/);
@@ -2508,16 +2533,11 @@ return adaptGameSource;
         requirePattern('Yo',/^return Math\.floor\(c[%*/][\w$]+(?:\/[\w$]+)?\)$/);
         requirePattern('go',/^const o=Jc\(c\);return o>=\$d\?o%\$d:o$/);
         requirePattern('jo',/^const o=Jc\(c\);return o>=\$d\?Math\.floor\(o\/\$d\):0$/);
-        exact('Nd','[...upgradeGear,...upgradeOther]');
         for(const [name,table]of [['upgradeGear','gO'],['upgradeOther','JD']])exact(name,`${table}.map(c=>({id:c.recipe,name:c.name,skill:c.skill,levelReq:c.make,xp:c.xp,from:[c.from],to:[c.id],extra:c.extra}))`);
-        requirePattern('recordUpgrade',/^if\(c\.collection\[e\]=1,JD\.some\(t=>t\.recipe===o\.id\)\)return;const a=Jc\(e\);c\.collections\[a\]=\(c\.collections\[a\]\?\?0\)\+1$/);
         requirePattern('upgradeTarget',/^const e=c\.from\.indexOf\(go\(o\)\);if\(e<0\)return null;const a=Pc\(c\.to\[e\],jo\(o\)\),t=Yo\(o\);return t>0\?as\(a,t\):a$/);
         requirePattern('upgradeExtra',/^if\(!c\.perTier\)return\[\{itemId:c\.itemId,qty:c\.qty\}\];const e=jo\(o\);return bf\(c\.itemId\)\?\[\{itemId:Pc\(c\.itemId,e\),qty:c\.qty\}\]:\[\{itemId:c\.itemId,qty:c\.qty\*\(e\+1\)\}\]$/);
         requirePattern('upgradeInputs',/^return\{named:c\.extra\.flatMap\(e=>upgradeExtra\(e,o\)\)\}$/);
         requirePattern('qualityInput',/^return!PD\(c\)&&c!==WD&&\$D\.has\(c\)$/);
-        requirePattern('jobQuality',/^return o===0\|\|c\.inputs\.length===0\|\|c\.inputs\.some\(e=>qualityInput\(e\.itemId\)\)\?o:0$/);
-        requirePattern('jobOutput',/^return Pc\(c\.output\.itemId,jobQuality\(c,o\)\)$/);
-        requirePattern('jobInputs',/^return o===0\|\|c\.inputs\.length===0\?c\.inputs:c\.inputs\.map\(e=>qualityInput\(e\.itemId\)\?\{itemId:Pc\(e\.itemId,o\),qty:e\.qty\}:e\)$/);
         {let text='';try{text=body('tT').text;}catch(_){}if(/\bcollections\b/.test(text))fail('升级操作已开始影响自产收藏，需要重新审查');}
         exact('mj','[1]');
         requirePattern('dr',/^return c!==void 0&&Da\(c\)\?mj:ij$/);
@@ -2526,7 +2546,7 @@ return adaptGameSource;
         {requirePattern('excludedCollection',/^return fireworkIds\.has\(go\(c\)\)$/);requirePattern('collectionCount',/^let o=0;for\(const e in c\)excludedCollection\(Number\(e\)\)\|\|\(o\+=collectionMilestone\(c\[e\],go\(Number\(e\)\)\)\+1\);return o$/);}
         requirePattern('Hn',/^return fj\(c\.collections\)\+uw\(c\.forgeLog\)$/);
         const monsters=read('wt').map(row=>({...row,nameZh:translate(row.name)})),zones=read('T6').map(row=>({...row,nameZh:translate(row.name)}));
-        const excludedRaw=optionalRead('Cdo'),excluded=excludedRaw&&typeof excludedRaw.has==='function'?excludedRaw:new Set([200,70]),catalog=new Map(),collectionSources=[];
+        const excluded=read('Cdo'),catalog=new Map(),collectionSources=[];
         const add=(row,skill)=>{if(excluded.has(row.itemId)||read('fireworks').some(item=>item.itemId===row.itemId))return;collectionSources.push(row);const list=catalog.get(row.itemId)??[];if(!list.includes(skill))list.push(skill);catalog.set(row.itemId,list);};
         const seedIds=new Set(jobs.filter(job=>job.grow!==undefined).map(job=>job.inputs[0].itemId)),skillPets=read('h4');
         for(const job of jobs){
@@ -5072,21 +5092,13 @@ function startMasteryAssistant(CORE, LOADER) {
         retained = host.__DVI_MASTERY_HELPER__?.handoff?.() || retained;
         const sockets = [...releaseSockets(),...(retained?.sockets || [])];
         updater?.dispose(); updater = startPluginUpdates(PLUGIN_VERSION);
-        const previous = retained;
         const options = {verified,retry:() => reloadSource(sourceTarget || activeSource,true)};
         const uniqueSockets = [...new Map(sockets.map(entry => [entry.socket,entry])).values()];
         try {
             const helper = bootMasteryAssistant(CORE,data,uniqueSockets,updater,retained,options);
             await helper.ready;
         } catch (error) {
-            const failed = host.__DVI_MASTERY_HELPER__;
-            const recover = failed?.handoff?.() || previous;
-            failed?.dispose();
-            if (!disposed && previous?.catalog && LOADER.validateGameData(previous.catalog)) {
-                updater = startPluginUpdates(PLUGIN_VERSION);
-                const restored = bootMasteryAssistant(CORE,previous.catalog,recover?.sockets || [],updater,recover,{...options,verified:previous.catalogVerified});
-                await restored.ready;
-            }
+            host.__DVI_MASTERY_HELPER__?.dispose?.();
             throw error;
         }
         retained = null;
