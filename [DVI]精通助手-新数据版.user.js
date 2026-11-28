@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [DVI]精通助手
 // @namespace    https://deepveinidle.com/
-// @version      1.2.13
+// @version      1.2.14
 // @author       SHIIN, Yy
 // @description  精通点快捷助手
 // @match        https://deepveinidle.com/*
@@ -19,7 +19,7 @@
 // 许可全文：https://creativecommons.org/licenses/by-nc-sa/4.0/
 (function () {
 "use strict";
-const PLUGIN_VERSION = '1.2.13';
+const PLUGIN_VERSION = '1.2.14';
 // 本分支不跟随原作者脚本自动更新；发布到自己的 Greasyfork 后再改为 true 并替换为对应脚本 ID
 const PLUGIN_SELF_UPDATE = false;
 const module = { exports: {} };
@@ -1369,12 +1369,19 @@ const module = { exports: {} };
             return rows;
         };
         const groupOf = task => isDeferredCollection(task) ? 3 : task.kind === 'forge' ? 2 : priced && isManufacturing(task) ? 1 : 0;
+        // 材料已备齐的制造业任务单独成组置顶：先按金币/点，再按耗时/点，最后按品质/等级/id。
+        const bucketSort = priority === null;
+        const materialReady = task => bucketSort && task.kind !== 'forge' && !isDeferredCollection(task)
+            && (task.materials || []).some(material => material.need > 0)
+            && task.materials.every(material => material.need <= 0 || !blocked(material) && balance(material.itemId) >= material.need);
         const splitGroups = rows => {
             const groups = [[],[],[],[]];
             for (const task of rows) groups[groupOf(task)].push(task);
             return groups;
         };
         const compareWithinGroup = (a,b) => {
+            const ready = Number(!materialReady(a))-Number(!materialReady(b));
+            if (ready) return ready;
             const primary = comparePriority(a,b);
             if (primary) return primary;
             if (a.kind === 'forge') return compareForge(a,b);
@@ -1392,8 +1399,11 @@ const module = { exports: {} };
         const chooseHead = (heads,rows) => heads.filter(index=>index !== -1).reduce((best,index)=>{
             if (best === -1) return index;
             const a = rows[best], b = rows[index];
+            const ready = Number(!materialReady(a))-Number(!materialReady(b));
+            if (ready) return ready <= 0 ? best : index;
+            const pair = materialReady(a) ? compareCost(a,b) : 0;
             const forge = Number(a.kind === 'forge')-Number(b.kind === 'forge');
-            const delta = comparePriority(a,b) || Number(isDeferredCollection(a))-Number(isDeferredCollection(b)) || (forge || (a.kind === 'forge' ? compareForge(a,b) : compareTime(a,b) || compareCost(a,b) || Number(a.uncertainAttempts)-Number(b.uncertainAttempts) || compareStable(a,b)));
+            const delta = comparePriority(a,b) || Number(isDeferredCollection(a))-Number(isDeferredCollection(b)) || (forge || (a.kind === 'forge' ? compareForge(a,b) : pair || compareTime(a,b) || compareCost(a,b) || Number(a.uncertainAttempts)-Number(b.uncertainAttempts) || compareStable(a,b)));
             return delta <= 0 ? best : index;
         },-1);
         const dependents = new Map(), active = new Set(candidates), dirty = new Set();
