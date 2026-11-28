@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [DVI]精通助手
 // @namespace    https://deepveinidle.com/
-// @version      1.2.18
+// @version      1.2.19
 // @author       SHIIN, Yy
 // @description  精通点快捷助手
 // @match        https://deepveinidle.com/*
@@ -19,7 +19,7 @@
 // 许可全文：https://creativecommons.org/licenses/by-nc-sa/4.0/
 (function () {
 "use strict";
-const PLUGIN_VERSION = '1.2.18';
+const PLUGIN_VERSION = '1.2.19';
 // 本分支不跟随原作者脚本自动更新；发布到自己的 Greasyfork 后再改为 true 并替换为对应脚本 ID
 const PLUGIN_SELF_UPDATE = false;
 const module = { exports: {} };
@@ -2813,8 +2813,6 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
     const itemSearch = searchNames(DATA.items), jobSearch = searchNames(DATA.jobs), zoneSearch = searchNames([...zoneMap.values()]), monsterSearch = searchNames([...monsterMap.values()]);
     let searchText = '', searchWords = [], searchTimer = null, searchComposing = false, targetTimer = null;
     const rarities = DATA.rules.rarityNamesZh;
-    const MASTERY_API = 'https://papiyas.chat/api/dvi-opinions';
-    const PRESENCE_KEY = 'dvi.mastery.presence-key.v1';
     const routePriorities = [['default','选择优先模式','使用插件本身的推荐逻辑'],['inventory','库存优先','包里和仓库已备齐全部所需材料的任务优先'],['cost','成本优先','每点成本低的任务优先'],['quality','品质优先','普通 → 罕见 → 稀有 → 史诗 → 传说'],['time','耗时优先','预计总耗时短的任务优先'],['points','低点优先','单个任务可获得的精通点少的优先'],['high-points','高点优先','单个任务可获得的精通点多的优先'],['name','名称优先','按物品名称排序，同一物品按品质、强化等级']];
     const defaults = { x:20, y:85, docked:true, collapsed:false, autoNavigate:true, materialPriceSort:true, routePriority:'default', sound:false, showLocked:false, hiddenTasks:[], targetMin:0, targetMax:0, autoQueue:true };
     let prefs = { ...defaults, skill:'all', category:'all', rarity:'all' };
@@ -2838,8 +2836,6 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
     let socketGeneration = 0, newestSocket = 0, snapshot = null, bridgeReady = false, signature = '';
     let pendingRaw = null, lastRaw = null, rawFrame = 0, rawRevision = 0, pendingForgeEvents = [];
     let character = null, identity = '', live = false, lastSync = 0, availablePoints = null;
-    let presenceBusy = false;
-    const presenceDays = new Map();
     let plan = { tasks:[], summary:{} }, active = null, complete = false, skipped = new Set(), clearCachePending = false;
     const routeCache = new Map(), marketBooks = new Map(), marketAsked = new Map(), routePages = {route:0,hidden:0};
     const PAGE_SIZE = 50;
@@ -3308,7 +3304,6 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
         else if (Number.isSafeInteger(unspent) && unspent >= 0) availablePoints = unspent;
         else if (source === '导入文件' || changed) availablePoints = null;
         character.readSource = source;
-        if (isLive) void reportPresence();
         let monitorChanged = false;
         if (isLive && source === '实时读取') { monitorChanged = !!restoreEndlessTargets(); monitorChanged = !!checkEndlessTargets() || monitorChanged; }
         const skillSignature = Object.entries(next.skills).map(([skill,value]) => [skill,value.level,value.xp === 0]);
@@ -4201,67 +4196,6 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
     function settingsHTML() {
         return `<div class="settings">${statsHTML('stats-settings')}${settingControls.map(([action,key,label]) => `<label><span>${label}</span><input type="checkbox" data-action="${action}" ${prefs[key] ? 'checked' : ''}></label>`).join('')}<div class="actions"><button data-action="prices">刷新行情</button><button data-action="import">导入角色</button><button data-action="reset">贴合任务面板</button><button data-action="clear-cache">${clearCachePending ? '再点一次确认清除' : '清除数据缓存'}</button></div><small class="muted">${esc(quoteStatus())}</small></div>`;
     }
-    async function apiRequest(path, options = {}) {
-        const controller = new AbortController(), stop = () => controller.abort();
-        let timeout;
-        abort.signal.addEventListener('abort',stop,{once:true});
-        try {
-            timeout = setTimeout(stop,12000);
-            const response = await fetch(`${MASTERY_API}${path}`,{...options,headers:{Accept:'application/json',...(options.headers || {})},credentials:'omit',cache:'no-store',signal:controller.signal});
-            if (!(response.headers.get('content-type') || '').toLowerCase().includes('application/json')) throw new Error('\u670D\u52A1\u8FD4\u56DE\u683C\u5F0F\u65E0\u6548');
-            const data = await response.json();
-            if (!response.ok) throw new Error(typeof data.error === 'string' ? data.error.slice(0,160) : `\u8BF7\u6C42\u5931\u8D25\uFF08${response.status}\uFF09`);
-            return data;
-        } finally {
-            clearTimeout(timeout); abort.signal.removeEventListener('abort',stop);
-        }
-    }
-    async function reportPresence() {
-        if (!catalogVerified || disposed || !live || presenceBusy) return;
-        const roleName = typeof character?.name === 'string' ? character.name.normalize('NFKC').replace(/\s+/g,' ').trim() : '';
-        if (!roleName) return;
-        const now = Date.now(), day = Math.floor((now+28800000)/86400000), previous = presenceDays.get(roleName);
-        if (previous?.day === day && (previous.registered || now < previous.retryAt)) return;
-        const state = host.deepvein?.session?.state;
-        if (state ? !samePerson(state,character) : !bridgeReady || now-lastSync > 45000 || !q('[data-account-body]')) return;
-        const dayKey = `${PRESENCE_KEY}:day:${roleName}`;
-        try {
-            if (localStorage.getItem(dayKey) === String(day)) { presenceDays.set(roleName,{day,registered:true}); return; }
-        } catch (_) {}
-        presenceDays.set(roleName,{day,retryAt:now+300000});
-        let playerKey = `dvi-${globalThis.crypto?.randomUUID?.() || `${now.toString(36)}-${Math.random().toString(36).slice(2)}`}`;
-        try {
-            const key = `${PRESENCE_KEY}:${roleName}`, saved = localStorage.getItem(key);
-            if (/^[A-Za-z0-9_-]{8,128}$/.test(saved || '')) playerKey = saved;
-            else localStorage.setItem(key,playerKey);
-        } catch (_) {}
-        const masteryPoints = Number.isSafeInteger(availablePoints) && availablePoints >= 0 ? availablePoints : null;
-        const validPoints = value => Number.isSafeInteger(value) && value >= 0 && value <= 1e12;
-        let totalMasteryPoints = null, masteryAllocation = null;
-        if (character.completeness?.collections && character.completeness.forgeLog) {
-            const collection = CORE.collectionPoints(character.collections,DATA), forge = CORE.forgePoints(character.forgeLog,DATA);
-            if (collection !== null && forge !== null && validPoints(collection+forge)) totalMasteryPoints = collection+forge;
-        }
-        if (character.completeness?.masteries) {
-            const allocation = Object.fromEntries(masteryKeys.map(key => {
-                const rank = character.masteries[key] ?? 0;
-                return [key,{rank,points:masteryRankPoints(rank)}];
-            }));
-            if (Object.values(allocation).every(row => Number.isSafeInteger(row.rank) && row.rank >= 0 && row.rank <= 1e6 && validPoints(row.points))) masteryAllocation = allocation;
-        }
-        presenceBusy = true;
-        try {
-            const result = await apiRequest('/presence',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({playerKey,roleName,masteryPoints,totalMasteryPoints,masteryAllocation})});
-            if (result.ok !== true || disposed) return;
-            presenceDays.set(roleName,{day,registered:true});
-            try { const saved = Number(localStorage.getItem(dayKey)); if (!Number.isSafeInteger(saved) || saved < day) localStorage.setItem(dayKey,String(day)); } catch (_) {}
-        } catch (_) {
-            // Presence is best-effort and must not affect task planning.
-        } finally {
-            presenceBusy = false;
-            if (!disposed && character && roleName !== character.name?.normalize('NFKC').replace(/\s+/g,' ').trim()) void reportPresence();
-        }
-    }
     function prioritySelectHTML() {
         return `<select class="route-priority-select" data-action="route-priority" aria-label="路线优先" title="${esc(routePriorities.find(([id]) => id === prefs.routePriority)[2])}">${routePriorities.map(([id,name]) => `<option value="${id}"${prefs.routePriority === id ? ' selected' : ''}>${name}</option>`).join('')}</select>`;
     }
@@ -4794,7 +4728,6 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
         signature = pointsSignature = renderedHTML = renderedTab = planError = ''; derivedPointCache = null;
         planTimer = syncTimer = null; syncDueAt = 0; syncUrgent = false; layoutFrame = rawFrame = marketFrame = 0; mobileDockState = viewportState = '';
         endlessTargets.clear(); preparedEndless = null;
-        presenceDays.clear();
         itemNames.clear(); workSources.clear(); renderedParts.clear(); listViews.clear(); routeCache.clear(); clearMarketBooks();
         namedZones.clear(); namedJobs.clear(); filterSkills.clear(); qualitySkills.clear();
         itemSearch.clear(); jobSearch.clear(); zoneSearch.clear(); monsterSearch.clear(); hiddenTasks.clear(); searchWords = [];
