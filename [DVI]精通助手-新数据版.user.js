@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [DVI]精通助手
 // @namespace    https://deepveinidle.com/
-// @version      1.2.15
+// @version      1.2.16
 // @author       SHIIN, Yy
 // @description  精通点快捷助手
 // @match        https://deepveinidle.com/*
@@ -19,7 +19,7 @@
 // 许可全文：https://creativecommons.org/licenses/by-nc-sa/4.0/
 (function () {
 "use strict";
-const PLUGIN_VERSION = '1.2.15';
+const PLUGIN_VERSION = '1.2.16';
 // 本分支不跟随原作者脚本自动更新；发布到自己的 Greasyfork 后再改为 true 并替换为对应脚本 ID
 const PLUGIN_SELF_UPDATE = false;
 const module = { exports: {} };
@@ -3389,6 +3389,39 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
         if (document.querySelector('[data-coll]')?.hidden !== true) return;
         officialScanTimer = later(() => { officialScanTimer = 0; scanOfficialRates(); },400);
     };
+    // 面板展开期间每 5 秒轻量刷新一次可用/已得精通；收起即停。
+    let officialPointsTimer = 0, officialPointsOpen = false;
+    const stopOfficialPointsTimer = () => { if (officialPointsTimer) { clearInterval(officialPointsTimer); officialPointsTimer = 0; } };
+    const scanOfficialPoints = () => {
+        if (disposed || document.hidden || prefs.collapsed) return;
+        const root = document.querySelector('[data-coll]');
+        if (!root || !root.hidden) return;
+        const modes = root.querySelector('[data-coll-modes]');
+        if (!modes) return;
+        const activeMode = modes.querySelector('[data-mode][aria-pressed="true"]')?.dataset.mode || 'log';
+        let points = null;
+        try {
+            modes.querySelector('[data-mode="masteries"]')?.click();
+            modes.querySelector('[data-mode="log"]')?.click();
+            const available = officialPointCount(root.querySelector('[data-coll-title]')?.textContent);
+            const total = officialPointCount(root.querySelector('.coll-status b')?.textContent);
+            if (available !== null && total !== null) points = {available,total,at:Date.now()};
+        } catch (_) {
+        } finally {
+            try { if (activeMode === 'masteries') modes.querySelector('[data-mode="masteries"]')?.click(); } catch (_) {}
+        }
+        if (!points) return;
+        const changed = !officialPoints || officialPoints.available !== points.available || officialPoints.total !== points.total;
+        officialPoints = points;
+        if (changed) render();
+    };
+    const syncOfficialPointsTimer = () => {
+        if (prefs.collapsed || disposed) { officialPointsOpen = false; stopOfficialPointsTimer(); return; }
+        if (officialPointsOpen) return;
+        officialPointsOpen = true;
+        later(() => { if (officialPointsOpen) scanOfficialPoints(); },0);
+        officialPointsTimer = setInterval(() => { if (officialPointsOpen && !disposed) scanOfficialPoints(); },5000);
+    };
     function replan(force = false, strict = false, immediate = false) {
         if (!catalogVerified || !character || disposed) return;
         planDeferred = true;
@@ -4309,6 +4342,7 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
         if (!shadow || disposed) return;
         if (document.hidden) { renderDeferred = true; return; }
         renderDeferred = false;
+        syncOfficialPointsTimer();
         if (!canShowPanel()) {
             root.style.visibility = 'hidden';
             if (character && catalogVerified && (!planning || planningContext !== planningKey())) replan(false,false,true);
@@ -4861,6 +4895,7 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
         if (disposed) return; disposed = true; navigationToken++; sessionGeneration++;
         rejectMount(new DOMException('助手已关闭','AbortError'));
         abort.abort(); updater?.dispose(); clearInterval(poll); for (const timer of timers) clearTimeout(timer); timers.clear();
+        stopOfficialPointsTimer(); officialPointsOpen = false;
         for (const finish of sleepers) finish();
         planChannel?.port1.close(); planChannel?.port2.close(); planTurns.length = 0;
         gameObserver.disconnect(); watched.clear(); layoutResize.disconnect(); layoutChanges.disconnect(); cancelAnimationFrame(layoutFrame); cancelAnimationFrame(rawFrame); cancelAnimationFrame(marketFrame);
