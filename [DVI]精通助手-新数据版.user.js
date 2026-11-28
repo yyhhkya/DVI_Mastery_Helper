@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [DVI]精通助手
 // @namespace    https://deepveinidle.com/
-// @version      1.2.19
+// @version      1.2.20
 // @author       SHIIN, Yy
 // @description  精通点快捷助手
 // @match        https://deepveinidle.com/*
@@ -19,7 +19,7 @@
 // 许可全文：https://creativecommons.org/licenses/by-nc-sa/4.0/
 (function () {
 "use strict";
-const PLUGIN_VERSION = '1.2.19';
+const PLUGIN_VERSION = '1.2.20';
 // 本分支不跟随原作者脚本自动更新；发布到自己的 Greasyfork 后再改为 true 并替换为对应脚本 ID
 const PLUGIN_SELF_UPDATE = false;
 const module = { exports: {} };
@@ -2835,7 +2835,7 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
     const watched = new Set(), gameObserver = new MutationObserver(() => scheduleSync());
     let socketGeneration = 0, newestSocket = 0, snapshot = null, bridgeReady = false, signature = '';
     let pendingRaw = null, lastRaw = null, rawFrame = 0, rawRevision = 0, pendingForgeEvents = [];
-    let character = null, identity = '', live = false, lastSync = 0, availablePoints = null;
+    let character = null, identity = '', live = false, lastSync = 0;
     let plan = { tasks:[], summary:{} }, active = null, complete = false, skipped = new Set(), clearCachePending = false;
     const routeCache = new Map(), marketBooks = new Map(), marketAsked = new Map(), routePages = {route:0,hidden:0};
     const PAGE_SIZE = 50;
@@ -2847,7 +2847,6 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
     let planDeferred = false, renderDeferred = false, planError = '', planning = false, planRevision = 0, planningContext = '', planSource = null, routeSource = null;
     const pendingRoute = {tasks:[],summary:{},pending:true};
     const canShowPanel = () => !!character && (prefs.collapsed || !catalogVerified || plan.summary.taskCount !== undefined || !!planError);
-    let pointsSignature = '', derivedPointCache = null;
     const renderedParts = new Map(), listViews = new Map();
     let navigationToken = 0, sessionGeneration = 0;
     const nativeWebSocket = host.WebSocket;
@@ -2949,19 +2948,6 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
         return {...next,forgeLog,completeness:{...next.completeness,forgeLog:true}};
     };
     const who = c => c.id || c.name || '';
-    const masteryKeys = [...new Set(Object.values(DATA.masteryNames))];
-    const masteryRankPoints = rank => rank*DATA.rules.masteryBaseCost + DATA.rules.masteryCostStep*rank*(rank-1)/2;
-    const unspentPoints = c => {
-        const key = JSON.stringify([who(c),c.completeness?.collections,c.completeness?.forgeLog,c.completeness?.masteries,c.collections,c.forgeLog,c.masteries]);
-        if (key === pointsSignature) return derivedPointCache;
-        pointsSignature = key; derivedPointCache = null;
-        if (!c.completeness?.collections || !c.completeness.forgeLog || !c.completeness.masteries) return null;
-        const collection = CORE.collectionPoints(c.collections,DATA), forge = CORE.forgePoints(c.forgeLog,DATA);
-        if (collection === null || forge === null) return null;
-        const spent = masteryKeys.reduce((sum,key) => sum + masteryRankPoints(c.masteries[key] ?? 0),0);
-        const points = collection + forge - spent;
-        return derivedPointCache = Number.isSafeInteger(points) && points >= 0 ? points : null;
-    };
     const q = (s, scope = document) => scope.querySelector(s);
     const matchesFilter = t => (prefs.skill === 'all' || t.skill === prefs.skill) && (prefs.category === 'all' || categories[prefs.category].skills.includes(t.skill));
     const targetBounds = () => {
@@ -3264,17 +3250,17 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
         });
         try { host.WebSocket = wsProxy; } catch (_) {}
     }
-    function accept(next, source, isLive, unspent = null) {
+    function accept(next, source, isLive) {
         if (disposed) return;
         if (!next.name) throw new Error('人物名称缺失');
         if (!character) scheduleLayout();
         if (!catalogVerified) { character = next; live = isLive; lastSync = Date.now(); render(); return; }
         const changed = character && !samePerson(character, next);
         if (changed) {
-            active = null; complete = false; skipped.clear(); signature = ''; availablePoints = null;
+            active = null; complete = false; skipped.clear(); signature = '';
             plan = {tasks:[],summary:{}}; planSource = routeSource = null; routeCache.clear(); listViews.clear();
             if (root && !prefs.collapsed) root.style.visibility = 'hidden';
-            pointsSignature = ''; derivedPointCache = null; monitorRestored = false; planError = ''; 
+            monitorRestored = false; planError = '';
             endlessTargets.clear(); preparedEndless = null; saveEndlessTargets();
             navigationToken++; sessionGeneration++; bridgeReady = false;
             clearMarketBooks();
@@ -3297,12 +3283,8 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
                 for (const key of ['hands','forgeHouseBonus','farmGrowthMultiplier']) if (next.timing[key] == null && snapshot.character.timing[key] != null) next.timing[key] = snapshot.character.timing[key];
             }
         }
-        const previousPoints = availablePoints, previousCoins = character?.coins;
+        const previousCoins = character?.coins;
         character = next; live = isLive; lastSync = Date.now();
-        const derivedPoints = isLive ? unspentPoints(next) : null;
-        if (derivedPoints !== null) availablePoints = derivedPoints;
-        else if (Number.isSafeInteger(unspent) && unspent >= 0) availablePoints = unspent;
-        else if (source === '导入文件' || changed) availablePoints = null;
         character.readSource = source;
         let monitorChanged = false;
         if (isLive && source === '实时读取') { monitorChanged = !!restoreEndlessTargets(); monitorChanged = !!checkEndlessTargets() || monitorChanged; }
@@ -3313,7 +3295,6 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
             signature = nextSignature; replan(false,false,immediate);
         }
         else if (next.coins !== previousCoins) replan();
-        else if (availablePoints !== previousPoints) render();
         if (changed) { officialPoints = null; notify('已切换角色，任务已重置'); }
     }
     let officialScanTimer = 0, officialFailAt = 0;
@@ -3592,7 +3573,7 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
         const work = readWorkOrders();
         normalized.character.workOrders = work.orders;
         normalized.character.completeness.workOrders = work.known;
-        return { character:normalized.character, unspent:raw.masteries?.collectionPointsUnspent };
+        return { character:normalized.character };
     }
     function readWorkOrders(withControls = false) {
         const fresh = snapshot && Date.now() - snapshot.at < 2500 && snapshot.character.completeness.workOrders && (!character || samePerson(character, snapshot.character));
@@ -3786,7 +3767,7 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
             const result = captureNative() || (catalogVerified ? await captureExport() : null);
             if (!result || disposed || generation !== sessionGeneration) return false;
             bridgeReady = true;
-            accept(result.character, '实时读取', true, result.unspent);
+            accept(result.character, '实时读取', true);
             bridgeReady = true;
             if (force && (planDeferred || planning)) replan(true,true);
             watchGame();
@@ -3843,7 +3824,7 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
         if (!normalized.ok) throw new Error(normalized.errors[0]);
         sessionGeneration++; navigationToken++; bridgeReady = false; active = null; complete = false;
         endlessTargets.clear(); preparedEndless = null; saveEndlessTargets();
-        accept(normalized.character, '导入文件', false, raw.masteries?.collectionPointsUnspent);
+        accept(normalized.character, '导入文件', false);
         notify('已导入；进入游戏后将自动监测');
     }
     async function openMarketItem(itemId, assertCurrent) {
@@ -4725,7 +4706,7 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
         root?.remove(); root = panel = shadow = dockAnchor = layoutTabs = drag = null;
         layoutMobileShell = null; layoutOverlays = []; mobilePanelBlocked = false;
         character = snapshot = active = prices = planSource = routeSource = null; plan = {tasks:[],summary:{}}; skipped.clear();
-        signature = pointsSignature = renderedHTML = renderedTab = planError = ''; derivedPointCache = null;
+        signature = renderedHTML = renderedTab = planError = '';
         planTimer = syncTimer = null; syncDueAt = 0; syncUrgent = false; layoutFrame = rawFrame = marketFrame = 0; mobileDockState = viewportState = '';
         endlessTargets.clear(); preparedEndless = null;
         itemNames.clear(); workSources.clear(); renderedParts.clear(); listViews.clear(); routeCache.clear(); clearMarketBooks();
@@ -4745,7 +4726,7 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
         catalogVerified = verified; catalogMessage = message || '任务数据正在更新';
         if (!verified) {
             planRevision++; planning = false; planDeferred = true;
-            navigationToken++; active = null; complete = false; availablePoints = null; signature = ''; planError = '';
+            navigationToken++; active = null; complete = false; signature = ''; planError = '';
             plan = {tasks:[],summary:{}}; planSource = routeSource = null; routeCache.clear(); listViews.clear();
             if (tab === 'task') tab = taskListTab;
         }
