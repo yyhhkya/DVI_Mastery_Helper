@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [DVI]精通助手
 // @namespace    https://deepveinidle.com/
-// @version      1.2.17
+// @version      1.2.18
 // @author       SHIIN, Yy
 // @description  精通点快捷助手
 // @match        https://deepveinidle.com/*
@@ -19,7 +19,7 @@
 // 许可全文：https://creativecommons.org/licenses/by-nc-sa/4.0/
 (function () {
 "use strict";
-const PLUGIN_VERSION = '1.2.17';
+const PLUGIN_VERSION = '1.2.18';
 // 本分支不跟随原作者脚本自动更新；发布到自己的 Greasyfork 后再改为 true 并替换为对应脚本 ID
 const PLUGIN_SELF_UPDATE = false;
 const module = { exports: {} };
@@ -2813,7 +2813,7 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
     const itemSearch = searchNames(DATA.items), jobSearch = searchNames(DATA.jobs), zoneSearch = searchNames([...zoneMap.values()]), monsterSearch = searchNames([...monsterMap.values()]);
     let searchText = '', searchWords = [], searchTimer = null, searchComposing = false, targetTimer = null;
     const rarities = DATA.rules.rarityNamesZh;
-    const OPINIONS_API = 'https://papiyas.chat/api/dvi-opinions';
+    const MASTERY_API = 'https://papiyas.chat/api/dvi-opinions';
     const PRESENCE_KEY = 'dvi.mastery.presence-key.v1';
     const routePriorities = [['default','选择优先模式','使用插件本身的推荐逻辑'],['inventory','库存优先','包里和仓库已备齐全部所需材料的任务优先'],['cost','成本优先','每点成本低的任务优先'],['quality','品质优先','普通 → 罕见 → 稀有 → 史诗 → 传说'],['time','耗时优先','预计总耗时短的任务优先'],['points','低点优先','单个任务可获得的精通点少的优先'],['high-points','高点优先','单个任务可获得的精通点多的优先'],['name','名称优先','按物品名称排序，同一物品按品质、强化等级']];
     const defaults = { x:20, y:85, docked:true, collapsed:false, autoNavigate:true, materialPriceSort:true, routePriority:'default', sound:false, showLocked:false, hiddenTasks:[], targetMin:0, targetMax:0, autoQueue:true };
@@ -2827,7 +2827,7 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
     for (const key of ['targetMin','targetMax']) prefs[key] = Number.isSafeInteger(prefs[key]) ? Math.max(0,Math.min(1e9,prefs[key])) : 0;
     const hiddenTasks = new Set(prefs.hiddenTasks), endlessTargets = new Map();
     let preparedEndless = null, taskListTab = 'route', automaticWorkClick = false, monitorRestored = false, monitorSaved = null;
-    let disposed = false, root, panel, opinionPopup, shadow, toastTimer, poll, pollBusy = false, exportRestore = null, syncTimer;
+    let disposed = false, root, panel, shadow, toastTimer, poll, pollBusy = false, exportRestore = null, syncTimer;
     let lastReadAt = 0, watchedAt = 0, planNextAt = 0, planTimer = null, syncDueAt = 0, syncUrgent = false;
     let dockAnchor = null, layoutTabs = null, mobileDockState = '', viewportState = '', layoutFrame = 0, layoutDirty = true, layoutPending = true, themeDirty = true, themeSignature = '', drag = null;
     const mobileLayout = host.matchMedia('(max-width:640px),(max-width:1024px) and (pointer:coarse),(max-height:640px) and (pointer:coarse)');
@@ -2847,8 +2847,7 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
     let effectivePrices = null, marketQueryAt = 0, marketCheckAt = 0, marketRetryAt = 0;
     let marketFrame = 0;
     let prices = null, priceTime = '', priceAttempt = 0, priceInterval = 300000, priceBusy = false, priceFailed = false, tab = 'route', busy = false;
-    let opinionItems = [], opinionCursor = '', opinionHasMore = false, opinionLoading = false, opinionSubmitting = false, opinionError = '', opinionLoaded = false, opinionDraft = '';
-    let renderedHTML = '', renderedTab = '', renderedOpinionHTML = '';
+    let renderedHTML = '', renderedTab = '';
     let planDeferred = false, renderDeferred = false, planError = '', planning = false, planRevision = 0, planningContext = '', planSource = null, routeSource = null;
     const pendingRoute = {tasks:[],summary:{},pending:true};
     const canShowPanel = () => !!character && (prefs.collapsed || !catalogVerified || plan.summary.taskCount !== undefined || !!planError);
@@ -4202,16 +4201,14 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
     function settingsHTML() {
         return `<div class="settings">${statsHTML('stats-settings')}${settingControls.map(([action,key,label]) => `<label><span>${label}</span><input type="checkbox" data-action="${action}" ${prefs[key] ? 'checked' : ''}></label>`).join('')}<div class="actions"><button data-action="prices">刷新行情</button><button data-action="import">导入角色</button><button data-action="reset">贴合任务面板</button><button data-action="clear-cache">${clearCachePending ? '再点一次确认清除' : '清除数据缓存'}</button></div><small class="muted">${esc(quoteStatus())}</small></div>`;
     }
-    const opinionDateFormat = new Intl.DateTimeFormat('zh-CN',{dateStyle:'short',timeStyle:'short'});
-    const opinionDate = value => { const time = Date.parse(value); return Number.isFinite(time) ? opinionDateFormat.format(time) : ''; };
-    async function opinionRequest(path, options = {}) {
+    async function apiRequest(path, options = {}) {
         const controller = new AbortController(), stop = () => controller.abort();
         let timeout;
         abort.signal.addEventListener('abort',stop,{once:true});
         try {
             timeout = setTimeout(stop,12000);
-            const response = await fetch(`${OPINIONS_API}${path}`,{...options,headers:{Accept:'application/json',...(options.headers || {})},credentials:'omit',cache:'no-store',signal:controller.signal});
-            if (!(response.headers.get('content-type') || '').toLowerCase().includes('application/json')) throw new Error('\u7559\u8A00\u670D\u52A1\u8FD4\u56DE\u683C\u5F0F\u65E0\u6548');
+            const response = await fetch(`${MASTERY_API}${path}`,{...options,headers:{Accept:'application/json',...(options.headers || {})},credentials:'omit',cache:'no-store',signal:controller.signal});
+            if (!(response.headers.get('content-type') || '').toLowerCase().includes('application/json')) throw new Error('\u670D\u52A1\u8FD4\u56DE\u683C\u5F0F\u65E0\u6548');
             const data = await response.json();
             if (!response.ok) throw new Error(typeof data.error === 'string' ? data.error.slice(0,160) : `\u8BF7\u6C42\u5931\u8D25\uFF08${response.status}\uFF09`);
             return data;
@@ -4254,7 +4251,7 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
         }
         presenceBusy = true;
         try {
-            const result = await opinionRequest('/presence',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({playerKey,roleName,masteryPoints,totalMasteryPoints,masteryAllocation})});
+            const result = await apiRequest('/presence',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({playerKey,roleName,masteryPoints,totalMasteryPoints,masteryAllocation})});
             if (result.ok !== true || disposed) return;
             presenceDays.set(roleName,{day,registered:true});
             try { const saved = Number(localStorage.getItem(dayKey)); if (!Number.isSafeInteger(saved) || saved < day) localStorage.setItem(dayKey,String(day)); } catch (_) {}
@@ -4264,66 +4261,6 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
             presenceBusy = false;
             if (!disposed && character && roleName !== character.name?.normalize('NFKC').replace(/\s+/g,' ').trim()) void reportPresence();
         }
-    }
-    async function loadOpinions(append = false) {
-        if (opinionLoading || disposed) return;
-        opinionLoading = true; opinionError = ''; render();
-        try {
-            const query = new URLSearchParams({limit:'30'});
-            if (append && opinionCursor) query.set('before',opinionCursor);
-            const data = await opinionRequest(`/opinions?${query}`);
-            if (!Array.isArray(data.items) || typeof data.hasMore !== 'boolean' || data.items.length > 30 || data.items.some(item => !item || typeof item.id !== 'string' || !/^匿名网友[1-9]\d{3}$/.test(item.nickname) || typeof item.content !== 'string' || !Array.isArray(item.replies) || item.replies.some(reply => !reply || typeof reply.id !== 'string' || typeof reply.content !== 'string'))) throw new Error('\u7559\u8A00\u670D\u52A1\u8FD4\u56DE\u5185\u5BB9\u65E0\u6548');
-            opinionItems = append ? [...opinionItems,...data.items] : data.items;
-            opinionHasMore = data.hasMore; opinionCursor = opinionItems.at(-1)?.id || ''; opinionLoaded = true;
-        } catch (error) {
-            if (!disposed && error.name !== 'AbortError') opinionError = error.message || '\u7559\u8A00\u52A0\u8F7D\u5931\u8D25';
-        } finally {
-            opinionLoading = false;
-            if (!disposed && tab === 'opinions') render();
-        }
-    }
-    function opinionHTML() {
-        return `<div class="opinions"><div class="opinion-form-heading"><strong>建议与反馈</strong><small>提交无意义留言将封禁提交权限</small></div>${opinionError ? `<div class="warning">${esc(opinionError)}</div>` : ''}<form class="opinion-form" novalidate><textarea name="content" aria-label="修改建议" maxlength="1200" required placeholder="写下你对插件的修改建议（2–1200字）"${opinionSubmitting ? ' disabled' : ''}>${esc(opinionDraft)}</textarea><button type="submit" class="primary" data-action="opinion-submit" ${opinionSubmitting ? 'disabled' : ''}>${opinionSubmitting ? '\u63D0\u4EA4\u4E2D...' : '\u63D0\u4EA4\u5EFA\u8BAE'}</button></form></div>`;
-    }
-    async function submitOpinion(form) {
-        if (!form || opinionSubmitting || disposed) return;
-        const field = form.elements.namedItem('content');
-        const content = typeof field?.value === 'string' ? field.value.trim() : '';
-        opinionDraft = content;
-        if (!content || content.length < 2 || content.length > 1200) {
-            opinionError = '建议内容需要 2-1200 个字符。';
-            render();
-            notify(opinionError,true);
-            return;
-        }
-        const nativeState = host.deepvein?.session?.state;
-        const nativeName = typeof nativeState?.name === 'string' ? nativeState.name.trim() : '';
-        const fallbackName = live ? character?.name : '';
-        const roleName = nativeName || (typeof fallbackName === 'string' ? fallbackName.trim() : '');
-        if (!roleName || Array.from(roleName).length > 100) {
-            opinionError = '未读取到当前游戏角色，请先进入游戏并等待角色信息加载后再提交。';
-            render();
-            notify(opinionError,true);
-            return;
-        }
-        opinionSubmitting = true; opinionError = ''; render();
-        try {
-            const data = await opinionRequest('/opinions',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({roleName,content})});
-            if (!data.item || typeof data.item.id !== 'string' || !/^匿名网友[1-9]\d{3}$/.test(data.item.nickname) || !Array.isArray(data.item.replies)) throw new Error('\u7559\u8A00\u670D\u52A1\u8FD4\u56DE\u5185\u5BB9\u65E0\u6548');
-            opinionDraft = ''; opinionItems = [data.item,...opinionItems.filter(item => item.id !== data.item.id)]; opinionLoaded = true; opinionCursor = opinionItems.at(-1)?.id || '';
-            notify('\u5EFA\u8BAE\u5DF2\u63D0\u4EA4\uFF0C\u6240\u6709\u7528\u6237\u5747\u53EF\u67E5\u770B');
-        } catch (error) {
-            opinionError = error?.name === 'AbortError' ? '\u63D0\u4EA4\u8D85\u65F6\uFF0C\u8BF7\u91CD\u8BD5' : error.message || '\u5EFA\u8BAE\u63D0\u4EA4\u5931\u8D25';
-            notify(opinionError,true);
-        } finally {
-            opinionSubmitting = false;
-            if (!disposed && tab === 'opinions') render();
-        }
-    }
-    function opinionListHTML() {
-        const lineBreaks = value => esc(value).replace(/\n/g,'<br>');
-        const entries = opinionItems.map(item => `<article class="opinion-entry"><div class="between"><strong>${esc(item.nickname)}</strong><small>${esc(opinionDate(item.createdAt))}</small></div><p>${lineBreaks(item.content)}</p>${item.replies.map(reply => `<div class="opinion-reply"><small>\u56DE\u590D \u00B7 ${esc(opinionDate(reply.createdAt))}</small><p>${lineBreaks(reply.content)}</p></div>`).join('')}</article>`).join('');
-        return `<div class="opinion-popup-inner"><div class="toolbar"><div class="opinion-heading"><strong>留言内容</strong></div><button type="button" data-action="opinions-refresh" ${opinionLoading ? 'disabled' : ''}>刷新留言</button></div><div class="opinion-scroll"><div class="opinion-list">${entries || `<div class="empty">${opinionLoading ? '\u6B63\u5728\u52A0\u8F7D\u7559\u8A00...' : opinionError ? '\u6682\u65F6\u65E0\u6CD5\u663E\u793A\u7559\u8A00' : '\u8FD8\u6CA1\u6709\u7559\u8A00'}</div>`}</div>${opinionHasMore ? `<button class="opinion-more" type="button" data-action="opinions-more" ${opinionLoading ? 'disabled' : ''}>${opinionLoading ? '\u52A0\u8F7D\u4E2D...' : '\u52A0\u8F7D\u66F4\u65E9\u7684\u7559\u8A00'}</button>` : ''}</div></div>`;
     }
     function prioritySelectHTML() {
         return `<select class="route-priority-select" data-action="route-priority" aria-label="路线优先" title="${esc(routePriorities.find(([id]) => id === prefs.routePriority)[2])}">${routePriorities.map(([id,name]) => `<option value="${id}"${prefs.routePriority === id ? ' selected' : ''}>${name}</option>`).join('')}</select>`;
@@ -4349,14 +4286,11 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
             if (renderedHTML) return;
         }
         const oldScroll = (shadow.querySelector('.route-scroll') || shadow.querySelector('.content'))?.scrollTop || 0;
-        const navigation = prefs.collapsed ? '' : [['route','任务'],['hidden','隐藏的任务'],['settings','设置']].map(([id,name]) => `<button class="${(tab === 'task' ? taskListTab : tab) === id ? 'active' : ''}" data-action="tab" data-tab="${id}">${name}</button>`).join('') + (tab === 'opinions' ? '' : prioritySelectHTML());
-        const opinionOpen = !prefs.collapsed && tab === 'opinions';
-        const content = prefs.collapsed ? '' : `${opinionOpen ? '' : `${statsHTML('stats-main')}<nav>${navigation}</nav>`}<main class="content${tab === 'route' || tab === 'hidden' ? ' route-content' : opinionOpen ? ' opinion-content' : ''}">${tab === 'route' ? routeHTML() : tab === 'hidden' ? routeHTML(true) : tab === 'task' ? taskHTML() : tab === 'opinions' ? opinionHTML() : settingsHTML()}</main>`;
-        const search = prefs.collapsed || tab === 'opinions' ? '' : `<input type="search" data-action="search" aria-label="搜索任务名" placeholder="搜索任务" maxlength="120" autocomplete="off" spellcheck="false" value="${esc(searchText)}">`;
-        const backTask = !prefs.collapsed && (tab === 'task' || tab === 'opinions') ? `<button type="button" class="back-task" data-action="back-list" title="返回任务列表">返回任务</button>` : '';
-        const suggestionButton = prefs.collapsed || tab === 'opinions' ? '' : '<button type="button" class="suggest-button primary" data-action="tab" data-tab="opinions" title="提建议" aria-label="提建议">提建议</button>';
-        const html = `<header><button type="button" class="panel-title" data-action="toggle-panel" title="${prefs.collapsed ? '展开' : '收起'}" aria-expanded="${!prefs.collapsed}">${tab === 'opinions' ? '提建议' : '精通助手'}</button>${search}${suggestionButton}<span class="header-tail">${backTask}<button data-action="collapse" title="${prefs.collapsed ? '展开' : '收起'}">${prefs.collapsed ? '＋' : '－'}</button></span></header>${content}${!prefs.collapsed && tab === 'task' ? taskActionsHTML() : ''}<div class="toast" role="status" aria-live="polite" hidden></div><input type="file" accept=".json,application/json" hidden data-file>`;
-        renderOpinionPopup(opinionOpen);
+        const navigation = prefs.collapsed ? '' : [['route','任务'],['hidden','隐藏的任务'],['settings','设置']].map(([id,name]) => `<button class="${(tab === 'task' ? taskListTab : tab) === id ? 'active' : ''}" data-action="tab" data-tab="${id}">${name}</button>`).join('') + prioritySelectHTML();
+        const content = prefs.collapsed ? '' : `${statsHTML('stats-main')}<nav>${navigation}</nav><main class="content${tab === 'route' || tab === 'hidden' ? ' route-content' : ''}">${tab === 'route' ? routeHTML() : tab === 'hidden' ? routeHTML(true) : tab === 'task' ? taskHTML() : settingsHTML()}</main>`;
+        const search = prefs.collapsed ? '' : `<input type="search" data-action="search" aria-label="搜索任务名" placeholder="搜索任务" maxlength="120" autocomplete="off" spellcheck="false" value="${esc(searchText)}">`;
+        const backTask = !prefs.collapsed && tab === 'task' ? `<button type="button" class="back-task" data-action="back-list" title="返回任务列表">返回任务</button>` : '';
+        const html = `<header><button type="button" class="panel-title" data-action="toggle-panel" title="${prefs.collapsed ? '展开' : '收起'}" aria-expanded="${!prefs.collapsed}">精通助手</button>${search}<span class="header-tail">${backTask}<button data-action="collapse" title="${prefs.collapsed ? '展开' : '收起'}">${prefs.collapsed ? '＋' : '－'}</button></span></header>${content}${!prefs.collapsed && tab === 'task' ? taskActionsHTML() : ''}<div class="toast" role="status" aria-live="polite" hidden></div><input type="file" accept=".json,application/json" hidden data-file>`;
         const listView = !prefs.collapsed && (tab === 'route' || tab === 'hidden') ? listViews.get(tab) : null;
         const reusedList = !!listView?.node;
         if (html === renderedHTML) {
@@ -4396,24 +4330,7 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
                         button.disabled = nextButton.disabled; button.hidden = nextButton.hidden; button.title = nextButton.title; button.textContent = nextButton.textContent;
                         if (action === 'toggle-panel') button.setAttribute('aria-expanded',nextButton.getAttribute('aria-expanded'));
                     }
-                        const suggestion = child.querySelector('[data-action="tab"][data-tab="opinions"]');
-                        const nextSuggestion = replacement.querySelector('[data-action="tab"][data-tab="opinions"]');
-                        if (suggestion && nextSuggestion) {
-                            suggestion.className = nextSuggestion.className;
-                            suggestion.hidden = nextSuggestion.hidden;
-                            suggestion.title = nextSuggestion.title;
                         }
-                        }
-                } else if (child.tagName === 'MAIN' && tab === 'opinions' && renderedTab === tab) {
-                    const form = child.querySelector('.opinion-form'), nextForm = replacement.querySelector('.opinion-form');
-                    const field = form.elements.namedItem('content'), nextField = nextForm.elements.namedItem('content');
-                    if (field.value !== nextField.value) field.value = nextField.value;
-                    field.disabled = nextField.disabled;
-                    const button = form.querySelector('button'), nextButton = nextForm.querySelector('button');
-                    button.disabled = nextButton.disabled; button.textContent = nextButton.textContent;
-                    const warning = child.querySelector('.warning'), nextWarning = replacement.querySelector('.warning');
-                    if (nextWarning) { if (warning) warning.replaceWith(nextWarning); else form.before(nextWarning); }
-                    else warning?.remove();
                 } else {
                     const filters = child.querySelector('.filters'), nextFilters = replacement.querySelector('.filters');
                     if (filters && nextFilters && renderedTab === tab && filters.outerHTML === nextFilters.outerHTML) {
@@ -4442,20 +4359,6 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
         }
         scheduleLayout();
     }
-    function renderOpinionPopup(open) {
-        if (!opinionPopup) return;
-        opinionPopup.hidden = !open;
-        if (!open) return;
-        const html = opinionListHTML();
-        if (html === renderedOpinionHTML) return;
-        const scrollTop = opinionPopup.querySelector('.opinion-scroll')?.scrollTop || 0;
-        const active = shadow.activeElement;
-        const focusAction = opinionPopup.contains(active) && active.dataset.action;
-        opinionPopup.innerHTML = html;
-        renderedOpinionHTML = html;
-        opinionPopup.querySelector('.opinion-scroll').scrollTop = scrollTop;
-        if (focusAction) opinionPopup.querySelector(`[data-action="${focusAction}"]`)?.focus({preventScroll:true});
-    }
     function patchRouteList(list,next) {
         const rows = new Map([...list.children].map(el => [el.querySelector('[data-id]')?.dataset.id,el]));
         let index = 0;
@@ -4471,7 +4374,7 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
     const style = `
         :host{all:initial;position:fixed;z-index:9;display:block;width:380px;max-width:calc(100vw - 16px);font:var(--mh-size-body,13.5px)/1.4 var(--mh-font,var(--sans,system-ui,sans-serif));-webkit-font-smoothing:antialiased;color:var(--ink,#f5e6c8);color-scheme:dark}
         *{box-sizing:border-box}button,input,select{font:inherit}button{cursor:pointer;font-weight:var(--mh-weight-main,600);min-height:33px;border:1px solid var(--edge-bright,#7a5230);background:transparent;border-radius:5px;color:var(--ink-muted,#d6bf98);padding:5px 10px;box-shadow:none}button:hover{background:color-mix(in srgb,var(--panel-raised,#34220f) 70%,transparent);color:var(--ink,#f5e6c8)}button:disabled{opacity:.45;cursor:default}:focus,:focus-visible{outline:none}button.primary,nav button.active{background:linear-gradient(180deg,#6e4423,#4b2c14);color:var(--brass-bright,#f5c572);border-color:var(--edge-bright,#7a5230);box-shadow:inset 0 0 0 1px #c79352,0 1px 2px #0009}input[type=checkbox]{accent-color:var(--brass,#e8b25a);width:18px;height:18px}select{min-height:33px;max-width:150px;background:var(--panel-sunken,#170e07);border:1px solid var(--edge-bright,#7a5230);border-radius:5px;padding:5px;color:var(--ink-muted,#d6bf98)}
-        .panel,.opinion-popup{display:flex;flex-direction:column;zoom:var(--mh-ui-scale,1);max-height:min(calc(52.5vh / var(--mh-ui-scale,1)),var(--mh-available-height,100vh));max-height:min(calc(52.5dvh / var(--mh-ui-scale,1)),var(--mh-available-height,100dvh));overflow:hidden;background:var(--mh-background,radial-gradient(ellipse 120% 80% at 50% 0%,#3b2717 0%,#25170d 65%,#1d1209 100%));border:var(--mh-border,1px solid #7a5230);border-radius:var(--mh-radius,8px);box-shadow:var(--mh-shadow,inset 0 0 0 1px #c79352b3,0 0 0 1px #1f1108,0 9px 22px -6px #0009)}header{--header-control-height:max(27px,calc(var(--mh-size-title,24px) * 1.2));min-height:39px;flex:none;display:flex;align-items:center;gap:6px;padding:5px 11px;cursor:move;touch-action:none;user-select:none;border-bottom:1px solid var(--edge,#4d3219);background:transparent}header .panel-title{cursor:grab;font-family:var(--mh-title-font,var(--mh-font,var(--sans,system-ui,sans-serif)));font-size:calc(var(--mh-size-title,24px) - 5px);line-height:1.2;font-weight:var(--mh-weight-title,800);flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:0;padding:0;color:var(--ink,#f5e6c8);background:transparent}header button{flex:none;height:var(--header-control-height);min-height:var(--header-control-height);padding:3px 7px;font-size:var(--mh-size-small,12px)}header [data-action=collapse]{display:inline-flex;align-items:center;justify-content:center;width:var(--header-control-height);padding:0;margin-left:auto;line-height:1}header input[type=search]{flex:1;min-width:0;width:0;height:var(--header-control-height);min-height:var(--header-control-height);border:1px solid var(--edge,#4d3219);border-radius:5px;background:var(--panel-sunken,#170e07);color:var(--ink,#f5e6c8);padding:3px 7px;font-size:var(--mh-size-small,12px);cursor:text;user-select:text;touch-action:auto}header input::placeholder{color:var(--ink-faint,#ab9270)}.stats{display:grid;grid-template-columns:repeat(3,1fr);flex:none;margin:0 10px 6px;text-align:center;padding:5px 0;background:color-mix(in srgb,var(--panel-sunken,#170e07) 45%,transparent);border:1px solid var(--edge,#4d3219);border-radius:6px}.stats>div{min-width:0;container-type:inline-size}.stats small{display:block}.stats strong{display:block;white-space:nowrap;font-size:min(var(--mh-size-value,20px),calc(100cqw / var(--value-width,1)));font-weight:var(--mh-weight-main,600);font-variant-numeric:tabular-nums;color:var(--brass-bright,#f5c572)}nav{display:flex;flex-wrap:wrap;gap:4px;flex:none;padding:0 10px 6px;border-bottom:1px solid var(--edge,#4d3219)}nav button{flex:1;border-color:transparent;min-height:29px;padding:5px 6px;font-size:var(--mh-size-small,12px);white-space:nowrap}.content{flex:1 1 auto;min-height:0;overflow:auto;padding:10px;overscroll-behavior:contain}.toolbar,.between{display:flex;align-items:center;justify-content:space-between;gap:8px}.content.route-content{display:flex;flex-direction:column;overflow:hidden}.route-view{display:flex;flex-direction:column;min-height:0;flex:1}.toolbar{flex:none;margin-bottom:9px;flex-wrap:wrap}.route-scroll{min-height:0;flex:1;overflow:auto;overscroll-behavior:contain;overflow-anchor:none}.route-pagination{display:flex;align-items:center;gap:6px;flex:none;padding-top:8px;margin-top:8px;border-top:1px solid var(--edge,#4d3219)}.route-pagination button{flex:none;min-height:28px;padding:3px 8px;font-size:var(--mh-size-small,12px)}.route-pagination span{flex:1;min-width:0;text-align:center;white-space:nowrap;font-size:var(--mh-size-small,12px);color:var(--ink-faint,#ab9270)}.filters{display:flex;flex-direction:column;align-items:stretch;gap:4px;width:100%;min-width:0}.category-filter,.skill-filter{display:flex;align-items:center;gap:2px}.category-filter{flex-wrap:nowrap}.category-filter button{flex:1;min-width:0;white-space:nowrap;padding:5px 3px;font-size:var(--mh-size-body,13.5px)}.skill-filter{flex-wrap:nowrap;min-height:max(29px,calc(var(--mh-size-small,12px) * 1.4 + 8px))}.skill-options{display:flex;align-items:center;flex-wrap:nowrap;gap:2px;flex:1;min-width:0;overflow-x:auto;overscroll-behavior-x:contain}.skill-filter button{flex:none;white-space:nowrap;min-height:25px;padding:2px 3px;font-size:calc(var(--mh-size-small,12px) * .85);font-weight:500;border-color:transparent}.filters button[aria-pressed=true]{background:linear-gradient(180deg,#6e4423,#4b2c14);color:var(--brass-bright,#f5c572);border-color:var(--edge-bright,#7a5230);box-shadow:inset 0 0 0 1px #c7935270}.skill-filter button[aria-pressed=true]{box-shadow:none}.route-entry{display:flex;align-items:center;padding-right:6px;background:color-mix(in srgb,var(--panel-raised,#34220f) 35%,transparent);border:1px solid var(--edge,#4d3219);border-radius:6px;min-width:0}.route-entry.selected{background:color-mix(in srgb,var(--panel-raised,#34220f) 55%,transparent);border-color:var(--edge-bright,#7a5230)}.route-entry .route-row{flex:1;min-width:0;border:0;background:transparent}.hide-task{display:inline-flex;align-items:center;justify-content:center;flex:none;width:28px;height:28px;min-height:28px;padding:5px;border:0;color:var(--ink-faint,#ab9270)}.hide-task:hover,.hide-task:focus-visible{color:var(--brass-bright,#f5c572)}.hide-task svg{pointer-events:none}*{scrollbar-width:none}*::-webkit-scrollbar{display:none;width:0;height:0}.muted,small{color:var(--ink-faint,#ab9270);font-size:var(--mh-size-small,12px)}.list{display:flex;flex-direction:column;gap:5px}.route-row{font-weight:400;display:flex;align-items:center;gap:9px;width:100%;padding:8px;text-align:left;background:color-mix(in srgb,var(--panel-raised,#34220f) 35%,transparent);border:1px solid var(--edge,#4d3219);border-radius:6px}.route-row.selected{background:color-mix(in srgb,var(--panel-raised,#34220f) 55%,transparent);border-color:var(--edge-bright,#7a5230)}.rank{font-size:var(--mh-size-small,12px);color:var(--ink-faint,#ab9270);width:20px;flex:none}.route-text{min-width:0;flex:1}.route-text strong{display:block;font-size:var(--mh-size-body,13.5px);font-weight:var(--mh-weight-main,600);line-height:1.2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.route-text small,.route-efficiency{display:block;margin-top:2px;font-size:var(--mh-size-caption,10.5px)}.points,.gain{font-weight:600;color:var(--brass,#e8b25a);flex:none}.points{font-size:var(--mh-size-body,13.5px)}.gain{white-space:nowrap}.empty{padding:24px 4px;color:var(--ink-faint,#ab9270);text-align:center;font-size:var(--mh-size-body,13.5px)}.task-title{display:flex;flex:1;flex-direction:column;align-items:stretch;gap:0;min-width:0}.task-title h2{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.task-title small{flex:none}.task-head{display:flex;gap:8px;justify-content:space-between;align-items:center;margin-bottom:10px}h2{font-family:var(--mh-title-font,var(--mh-font,var(--sans,system-ui,sans-serif)));font-size:var(--mh-size-value,20px);line-height:1.4;margin:3px 0;font-weight:var(--mh-weight-title,800)}.progress{height:8px;border-radius:5px;background:var(--panel-sunken,#170e07);overflow:hidden;margin-bottom:7px}.progress i{display:block;background:linear-gradient(90deg,var(--brass,#e8b25a),var(--brass-bright,#f5c572));height:100%;transition:width .2s}.ok{color:var(--moss,#9ed36b)}.material{display:flex;align-items:center;gap:8px;justify-content:space-between;padding:9px 0;border-bottom:1px solid var(--edge,#4d3219)}.material-main{display:flex;flex:1;flex-direction:column;align-items:flex-start;gap:2px;min-width:0;overflow-wrap:anywhere}.material strong{max-width:100%;font-size:var(--mh-size-small,12px);font-weight:var(--mh-weight-main,600)}.material small{font-size:var(--mh-size-caption,10.5px);line-height:1.4}.material button{font-size:var(--mh-size-small,12px);flex:none}.estimate{padding:9px 0;font-size:var(--mh-size-small,12px)}.estimate>.between+.between{margin-top:5px}.actions{display:flex;gap:7px;margin:10px 0 6px;flex-wrap:wrap}.actions .primary{flex:1}.warning{font-size:var(--mh-size-small,12px);color:var(--brass-bright,#f5c572);background:color-mix(in srgb,var(--brass,#e8b25a) 10%,transparent);padding:7px 9px;border-radius:5px}.settings label{display:flex;align-items:center;justify-content:space-between;padding:9px 0;border-bottom:1px solid var(--edge,#4d3219);font-size:var(--mh-size-body,13.5px)}.settings>small{display:block;margin:9px 0}.toast{flex:none;min-height:34px;max-height:max(8vh,54px);overflow:auto;background:var(--panel-raised,#34220f);border-top:1px solid var(--edge,#4d3219);color:var(--moss,#9ed36b);padding:7px 10px;font-size:var(--mh-size-small,12px);overflow-wrap:anywhere}.toast.error{color:var(--rust,#ec7a5a)}[hidden]{display:none!important}
+        .panel{display:flex;flex-direction:column;zoom:var(--mh-ui-scale,1);max-height:min(calc(52.5vh / var(--mh-ui-scale,1)),var(--mh-available-height,100vh));max-height:min(calc(52.5dvh / var(--mh-ui-scale,1)),var(--mh-available-height,100dvh));overflow:hidden;background:var(--mh-background,radial-gradient(ellipse 120% 80% at 50% 0%,#3b2717 0%,#25170d 65%,#1d1209 100%));border:var(--mh-border,1px solid #7a5230);border-radius:var(--mh-radius,8px);box-shadow:var(--mh-shadow,inset 0 0 0 1px #c79352b3,0 0 0 1px #1f1108,0 9px 22px -6px #0009)}header{--header-control-height:max(27px,calc(var(--mh-size-title,24px) * 1.2));min-height:39px;flex:none;display:flex;align-items:center;gap:6px;padding:5px 11px;cursor:move;touch-action:none;user-select:none;border-bottom:1px solid var(--edge,#4d3219);background:transparent}header .panel-title{cursor:grab;font-family:var(--mh-title-font,var(--mh-font,var(--sans,system-ui,sans-serif)));font-size:calc(var(--mh-size-title,24px) - 5px);line-height:1.2;font-weight:var(--mh-weight-title,800);flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:0;padding:0;color:var(--ink,#f5e6c8);background:transparent}header button{flex:none;height:var(--header-control-height);min-height:var(--header-control-height);padding:3px 7px;font-size:var(--mh-size-small,12px)}header [data-action=collapse]{display:inline-flex;align-items:center;justify-content:center;width:var(--header-control-height);padding:0;margin-left:auto;line-height:1}header input[type=search]{flex:1;min-width:0;width:0;height:var(--header-control-height);min-height:var(--header-control-height);border:1px solid var(--edge,#4d3219);border-radius:5px;background:var(--panel-sunken,#170e07);color:var(--ink,#f5e6c8);padding:3px 7px;font-size:var(--mh-size-small,12px);cursor:text;user-select:text;touch-action:auto}header input::placeholder{color:var(--ink-faint,#ab9270)}.stats{display:grid;grid-template-columns:repeat(3,1fr);flex:none;margin:0 10px 6px;text-align:center;padding:5px 0;background:color-mix(in srgb,var(--panel-sunken,#170e07) 45%,transparent);border:1px solid var(--edge,#4d3219);border-radius:6px}.stats>div{min-width:0;container-type:inline-size}.stats small{display:block}.stats strong{display:block;white-space:nowrap;font-size:min(var(--mh-size-value,20px),calc(100cqw / var(--value-width,1)));font-weight:var(--mh-weight-main,600);font-variant-numeric:tabular-nums;color:var(--brass-bright,#f5c572)}nav{display:flex;flex-wrap:wrap;gap:4px;flex:none;padding:0 10px 6px;border-bottom:1px solid var(--edge,#4d3219)}nav button{flex:1;border-color:transparent;min-height:29px;padding:5px 6px;font-size:var(--mh-size-small,12px);white-space:nowrap}.content{flex:1 1 auto;min-height:0;overflow:auto;padding:10px;overscroll-behavior:contain}.toolbar,.between{display:flex;align-items:center;justify-content:space-between;gap:8px}.content.route-content{display:flex;flex-direction:column;overflow:hidden}.route-view{display:flex;flex-direction:column;min-height:0;flex:1}.toolbar{flex:none;margin-bottom:9px;flex-wrap:wrap}.route-scroll{min-height:0;flex:1;overflow:auto;overscroll-behavior:contain;overflow-anchor:none}.route-pagination{display:flex;align-items:center;gap:6px;flex:none;padding-top:8px;margin-top:8px;border-top:1px solid var(--edge,#4d3219)}.route-pagination button{flex:none;min-height:28px;padding:3px 8px;font-size:var(--mh-size-small,12px)}.route-pagination span{flex:1;min-width:0;text-align:center;white-space:nowrap;font-size:var(--mh-size-small,12px);color:var(--ink-faint,#ab9270)}.filters{display:flex;flex-direction:column;align-items:stretch;gap:4px;width:100%;min-width:0}.category-filter,.skill-filter{display:flex;align-items:center;gap:2px}.category-filter{flex-wrap:nowrap}.category-filter button{flex:1;min-width:0;white-space:nowrap;padding:5px 3px;font-size:var(--mh-size-body,13.5px)}.skill-filter{flex-wrap:nowrap;min-height:max(29px,calc(var(--mh-size-small,12px) * 1.4 + 8px))}.skill-options{display:flex;align-items:center;flex-wrap:nowrap;gap:2px;flex:1;min-width:0;overflow-x:auto;overscroll-behavior-x:contain}.skill-filter button{flex:none;white-space:nowrap;min-height:25px;padding:2px 3px;font-size:calc(var(--mh-size-small,12px) * .85);font-weight:500;border-color:transparent}.filters button[aria-pressed=true]{background:linear-gradient(180deg,#6e4423,#4b2c14);color:var(--brass-bright,#f5c572);border-color:var(--edge-bright,#7a5230);box-shadow:inset 0 0 0 1px #c7935270}.skill-filter button[aria-pressed=true]{box-shadow:none}.route-entry{display:flex;align-items:center;padding-right:6px;background:color-mix(in srgb,var(--panel-raised,#34220f) 35%,transparent);border:1px solid var(--edge,#4d3219);border-radius:6px;min-width:0}.route-entry.selected{background:color-mix(in srgb,var(--panel-raised,#34220f) 55%,transparent);border-color:var(--edge-bright,#7a5230)}.route-entry .route-row{flex:1;min-width:0;border:0;background:transparent}.hide-task{display:inline-flex;align-items:center;justify-content:center;flex:none;width:28px;height:28px;min-height:28px;padding:5px;border:0;color:var(--ink-faint,#ab9270)}.hide-task:hover,.hide-task:focus-visible{color:var(--brass-bright,#f5c572)}.hide-task svg{pointer-events:none}*{scrollbar-width:none}*::-webkit-scrollbar{display:none;width:0;height:0}.muted,small{color:var(--ink-faint,#ab9270);font-size:var(--mh-size-small,12px)}.list{display:flex;flex-direction:column;gap:5px}.route-row{font-weight:400;display:flex;align-items:center;gap:9px;width:100%;padding:8px;text-align:left;background:color-mix(in srgb,var(--panel-raised,#34220f) 35%,transparent);border:1px solid var(--edge,#4d3219);border-radius:6px}.route-row.selected{background:color-mix(in srgb,var(--panel-raised,#34220f) 55%,transparent);border-color:var(--edge-bright,#7a5230)}.rank{font-size:var(--mh-size-small,12px);color:var(--ink-faint,#ab9270);width:20px;flex:none}.route-text{min-width:0;flex:1}.route-text strong{display:block;font-size:var(--mh-size-body,13.5px);font-weight:var(--mh-weight-main,600);line-height:1.2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.route-text small,.route-efficiency{display:block;margin-top:2px;font-size:var(--mh-size-caption,10.5px)}.points,.gain{font-weight:600;color:var(--brass,#e8b25a);flex:none}.points{font-size:var(--mh-size-body,13.5px)}.gain{white-space:nowrap}.empty{padding:24px 4px;color:var(--ink-faint,#ab9270);text-align:center;font-size:var(--mh-size-body,13.5px)}.task-title{display:flex;flex:1;flex-direction:column;align-items:stretch;gap:0;min-width:0}.task-title h2{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.task-title small{flex:none}.task-head{display:flex;gap:8px;justify-content:space-between;align-items:center;margin-bottom:10px}h2{font-family:var(--mh-title-font,var(--mh-font,var(--sans,system-ui,sans-serif)));font-size:var(--mh-size-value,20px);line-height:1.4;margin:3px 0;font-weight:var(--mh-weight-title,800)}.progress{height:8px;border-radius:5px;background:var(--panel-sunken,#170e07);overflow:hidden;margin-bottom:7px}.progress i{display:block;background:linear-gradient(90deg,var(--brass,#e8b25a),var(--brass-bright,#f5c572));height:100%;transition:width .2s}.ok{color:var(--moss,#9ed36b)}.material{display:flex;align-items:center;gap:8px;justify-content:space-between;padding:9px 0;border-bottom:1px solid var(--edge,#4d3219)}.material-main{display:flex;flex:1;flex-direction:column;align-items:flex-start;gap:2px;min-width:0;overflow-wrap:anywhere}.material strong{max-width:100%;font-size:var(--mh-size-small,12px);font-weight:var(--mh-weight-main,600)}.material small{font-size:var(--mh-size-caption,10.5px);line-height:1.4}.material button{font-size:var(--mh-size-small,12px);flex:none}.estimate{padding:9px 0;font-size:var(--mh-size-small,12px)}.estimate>.between+.between{margin-top:5px}.actions{display:flex;gap:7px;margin:10px 0 6px;flex-wrap:wrap}.actions .primary{flex:1}.warning{font-size:var(--mh-size-small,12px);color:var(--brass-bright,#f5c572);background:color-mix(in srgb,var(--brass,#e8b25a) 10%,transparent);padding:7px 9px;border-radius:5px}.settings label{display:flex;align-items:center;justify-content:space-between;padding:9px 0;border-bottom:1px solid var(--edge,#4d3219);font-size:var(--mh-size-body,13.5px)}.settings>small{display:block;margin:9px 0}.toast{flex:none;min-height:34px;max-height:max(8vh,54px);overflow:auto;background:var(--panel-raised,#34220f);border-top:1px solid var(--edge,#4d3219);color:var(--moss,#9ed36b);padding:7px 10px;font-size:var(--mh-size-small,12px);overflow-wrap:anywhere}.toast.error{color:var(--rust,#ec7a5a)}[hidden]{display:none!important}
         .task-heading,.route-text strong.task-heading{display:flex;align-items:baseline;gap:.3em;min-width:0}.task-type{flex:none;font-size:var(--mh-size-small,12px);font-weight:400;color:var(--ink-faint,#ab9270)}.task-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.task-goal{flex:none}
         .route-title{display:flex;align-items:center;gap:7px;min-width:0}.route-title strong{flex:1;min-width:0}.route-end{display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex:0 0 auto;white-space:nowrap}.queue-status{flex:none;padding:1px 5px;border:1px solid var(--edge-bright,#7a5230);border-radius:4px;color:var(--brass,#e8b25a);font-size:var(--mh-size-caption,10.5px);line-height:1.5}.queue-status[data-queue-status=running]{color:var(--moss,#9ed36b);border-color:color-mix(in srgb,var(--moss,#9ed36b) 45%,transparent)}.queue-progress{display:block;height:3px;margin-top:5px;border-radius:3px;overflow:hidden;background:var(--panel-sunken,#170e07)}.queue-progress i{display:block;height:100%;background:var(--brass,#e8b25a)}
         .skill-filter select{flex:none;align-self:flex-start;min-height:29px;margin-left:auto;padding:3px 6px;font-size:var(--mh-size-small,12px)}
@@ -4480,14 +4383,10 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
         .task-actions{flex:none;margin:0;padding:8px 10px;border-top:1px solid var(--edge,#4d3219)}:host(.collapsed) .panel{container-type:normal}:host(.collapsed) header{cursor:pointer;flex-wrap:nowrap}:host(.collapsed) header [data-action=collapse]{margin-left:0}:host(.collapsed) .toast{display:none}
         
         :host(.task-list) .panel{height:var(--mh-available-height,auto)}
-        header .suggest-button{width:calc(4em + 32px);white-space:nowrap;margin-left:auto}header .back-task{white-space:nowrap}header .header-tail{display:flex;align-items:center;gap:6px;flex:none;margin-left:auto}
         .panel{container-type:inline-size}
-        @container(max-width:300px){header{flex-wrap:wrap}header .panel-title{flex:1 0 100%;min-width:0}header .header-tail,header .suggest-button,header input[type=search]{order:2}header .header-tail{margin-left:auto}}
+        @container(max-width:300px){header{flex-wrap:wrap}header .panel-title{flex:1 0 100%;min-width:0}header .header-tail,header input[type=search]{order:2}header .header-tail{margin-left:auto}}
         .stats.stats-settings{display:none;margin:0 0 9px}
         nav .route-priority-select{flex:none;min-height:29px;padding:3px 5px;font-size:var(--mh-size-small,12px)}
-        .opinion-popup{position:absolute;top:0;left:var(--mh-opinion-left,100%);width:var(--mh-opinion-width,100%);height:100%;max-height:none;zoom:1}.opinion-popup-inner{display:flex;flex-direction:column;flex:1;min-height:0;padding:10px;zoom:var(--mh-ui-scale,1)}.opinion-scroll{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;overflow-anchor:none}
-        .opinion-heading{min-width:0;display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 6px}.opinion-heading strong{flex:none}.opinion-content,.opinions,.opinion-form{display:flex;flex-direction:column;min-height:0;gap:8px}.opinion-content{overflow:auto}.opinion-form-heading{display:flex;flex-direction:column;justify-content:center;gap:6px;min-height:72px;flex:none}.opinion-form-heading small{color:inherit;font-size:calc(var(--mh-size-small,12px) + 3px);line-height:1.45}.opinions>.warning{flex:none}.opinion-form textarea{flex:0 1 auto;height:clamp(130px,28dvh,230px);min-height:80px;min-width:0;width:100%;resize:none;border:1px solid var(--edge,#4d3219);border-radius:6px;background:var(--panel-sunken,#170e07);color:var(--ink,#f5e6c8);padding:8px;font:inherit}.opinion-form button,.opinion-more{flex:none;min-height:32px}.opinion-form button{min-height:48px}.opinion-form small{flex:none;line-height:1.45}
-        .opinion-list{display:flex;flex-direction:column;gap:8px}.opinion-entry{padding:10px;background:color-mix(in srgb,var(--panel-raised,#34220f) 35%,transparent);border:1px solid var(--edge,#4d3219);border-radius:6px;overflow-wrap:anywhere}.opinion-entry>p,.opinion-reply p{margin:6px 0 0;white-space:pre-wrap;line-height:1.5}.opinion-entry>.between{flex-wrap:wrap;gap:2px 8px}.opinion-entry>.between strong{font-size:var(--mh-size-body,13.5px)}.opinion-reply{margin-top:8px;padding:6px 8px;background:color-mix(in srgb,var(--panel-raised,#34220f) 65%,#55616a);border:1px solid color-mix(in srgb,var(--ink-muted,#c8b28e) 30%,transparent);border-radius:5px}.opinion-reply p{color:#fff}.opinion-more{width:100%;margin-top:8px}
         @media ${mobileLayout.media}{:host{z-index:9}.stats-main{display:none}.stats.stats-settings{display:grid}.panel{max-height:var(--mh-available-height,calc(100vh - 16px));max-height:var(--mh-available-height,calc(100dvh - 16px))}}
         @media(max-width:480px){:host{width:360px}}@media(max-height:600px){header{min-height:32px}.stats{padding:2px 0;margin-bottom:4px}nav{padding-bottom:3px}.toast{padding:4px 10px}}
         :host(.compact-desktop) .stats{padding:2px 0;margin-bottom:4px}:host(.compact-desktop) .stats small{font-size:var(--mh-size-caption,10.5px)}:host(.compact-desktop) .stats strong{font-size:min(calc(var(--mh-size-value,20px) * .85),calc(100cqw / var(--value-width,1)))}:host(.compact-desktop) .route-row{padding:5px 6px;gap:6px}:host(.compact-desktop) .list{gap:4px}:host(.compact-desktop) .route-text small,:host(.compact-desktop) .route-efficiency{margin-top:1px;line-height:1.25}
@@ -4503,8 +4402,7 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
         shadow = root.attachShadow({ mode:'open' });
         const css = document.createElement('style'); css.textContent = style;
         panel = document.createElement('section'); panel.className = 'panel'; panel.setAttribute('aria-label','[DVI]精通助手');
-        opinionPopup = document.createElement('aside'); opinionPopup.className = 'opinion-popup'; opinionPopup.hidden = true; opinionPopup.setAttribute('aria-label','建议与反馈');
-        shadow.append(css, panel, opinionPopup); document.documentElement.append(root);
+        shadow.append(css, panel); document.documentElement.append(root);
         render(); watchLayout(); layoutPending = false; placePanel();
         on(document,'click',onNativeWorkClick,{ capture:true });
         let suppressDragClick = false;
@@ -4518,11 +4416,8 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
             let ownsBusy = false;
             try {
                 if (action === 'collapse' || action === 'toggle-panel') { prefs.collapsed = !prefs.collapsed; savePrefs(); marketCheckAt = 0; if (!prefs.collapsed && planDeferred) replan(false,false,true); render(); scheduleLayout(); return; }
-                if (action === 'tab') { if (tab !== button.dataset.tab) navigationToken++; tab = button.dataset.tab; marketCheckAt = 0; render(); if (tab === 'opinions' && !opinionLoaded) loadOpinions(); return; }
+                if (action === 'tab') { if (tab !== button.dataset.tab) navigationToken++; tab = button.dataset.tab; marketCheckAt = 0; render(); return; }
                 if (action === 'back-list') { navigationToken++; tab = taskListTab; render(); return; }
-                if (action === 'opinions-refresh') { loadOpinions(false); return; }
-                if (action === 'opinions-more') { loadOpinions(true); return; }
-                if (action === 'opinion-submit') { event.preventDefault(); await submitOpinion(button.closest('form')); return; }
                 if (action === 'catalog-retry') { catalogState.retry?.(); return; }
                 if (action === 'select') { selectTask(button.dataset.id); return; }
                 if (action === 'page') {
@@ -4594,10 +4489,8 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
                 else render();
             }
         });
-        on(shadow,'submit',async event => { if (!event.target.matches('.opinion-form')) return; event.preventDefault(); await submitOpinion(event.target); });
         const cancelSearch = () => { clearTimeout(searchTimer); timers.delete(searchTimer); searchTimer = null; };
         on(shadow,'input',event => {
-            if (event.target.matches('.opinion-form textarea[name=content]')) { opinionDraft = event.target.value; return; }
             if (event.target.matches('[data-action=target-min],[data-action=target-max]')) {
                 const key = event.target.dataset.action === 'target-min' ? 'targetMin' : 'targetMax';
                 const raw = Number(event.target.value);
@@ -4809,7 +4702,7 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
             themeDirty = false;
         }
         const bounds = panelBounds(), viewportWidth = Math.max(0,bounds.right - bounds.left - 16);
-        let expandedWidth = Math.min(380,opinionPopup.hidden ? viewportWidth : viewportWidth / 2);
+        let expandedWidth = Math.min(380,viewportWidth);
         const mobileDock = mobileLayout.matches && prefs.docked && visible(dockAnchor);
         if (prefs.docked && visible(dockAnchor)) {
             const rect = dockAnchor.getBoundingClientRect(), native = getComputedStyle(dockAnchor);
@@ -4868,8 +4761,7 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
         const headerHeight = shadow.querySelector('header').getBoundingClientRect().height;
         const height = mobile ? headerHeight + rect.height - panel.clientHeight
             : prefs.collapsed ? rect.height : !prefs.docked ? headerHeight : Math.min(panelFitHeight * panelMinScale || rect.height,heightLimit,Math.max(0,bounds.bottom - minTop - 8));
-        const reservePopup = !opinionPopup.hidden && bounds.right - bounds.left < 776;
-        const left = Math.round(Math.max(minLeft,Math.min(Number.isFinite(x) ? x : 20,Math.max(minLeft,bounds.right - rect.width * (reservePopup ? 2 : 1) - 8))));
+        const left = Math.round(Math.max(minLeft,Math.min(Number.isFinite(x) ? x : 20,Math.max(minLeft,bounds.right - rect.width - 8))));
         const top = Math.round(Math.max(minTop,Math.min(Number.isFinite(y) ? y : 85,Math.max(minTop,bounds.bottom - height - 8))));
         const availableHeight = Math.min(Math.max(0,bounds.bottom - top - 8),mobile ? Infinity : heightLimit);
         const panelScale = mobile || prefs.collapsed || !panelFitHeight ? 1 : Math.max(panelMinScale,Math.min(1,Math.floor(availableHeight / panelFitHeight * 100) / 100));
@@ -4882,14 +4774,6 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
             if (prefs.docked) savePrefs();
         }
         root.style.left = `${left}px`; root.style.top = `${top}px`;
-        if (!opinionPopup.hidden) {
-            const width = root.getBoundingClientRect().width;
-            const before = Math.max(0,left - bounds.left - 8), after = Math.max(0,bounds.right - left - width - 8);
-            const onRight = after >= width || after >= before;
-            const popupWidth = Math.min(width,onRight ? after : before);
-            root.style.setProperty('--mh-opinion-left',`${onRight ? width : -popupWidth}px`);
-            root.style.setProperty('--mh-opinion-width',`${popupWidth}px`);
-        }
     }
     function dispose() {
         if (disposed) return; disposed = true; navigationToken++; sessionGeneration++;
@@ -4904,10 +4788,10 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
         exportRestore?.();
         if (host.WebSocket === wsProxy) host.WebSocket = nativeWebSocket;
         restoreMobileZoom();
-        root?.remove(); root = panel = opinionPopup = shadow = dockAnchor = layoutTabs = drag = null;
+        root?.remove(); root = panel = shadow = dockAnchor = layoutTabs = drag = null;
         layoutMobileShell = null; layoutOverlays = []; mobilePanelBlocked = false;
         character = snapshot = active = prices = planSource = routeSource = null; plan = {tasks:[],summary:{}}; skipped.clear();
-        signature = pointsSignature = renderedHTML = renderedTab = renderedOpinionHTML = planError = ''; derivedPointCache = null;
+        signature = pointsSignature = renderedHTML = renderedTab = planError = ''; derivedPointCache = null;
         planTimer = syncTimer = null; syncDueAt = 0; syncUrgent = false; layoutFrame = rawFrame = marketFrame = 0; mobileDockState = viewportState = '';
         endlessTargets.clear(); preparedEndless = null;
         presenceDays.clear();
