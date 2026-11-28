@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         [DVI]精通助手
 // @namespace    https://deepveinidle.com/
-// @version      2.0.0
-// @author       SHIIN, Yy
+// @version      2.0.1
+// @author       Yy, SHIIN
 // @description  精通点快捷助手
 // @match        https://deepveinidle.com/*
 // @match        https://www.deepveinidle.com/*
@@ -19,7 +19,7 @@
 // 许可全文：https://creativecommons.org/licenses/by-nc-sa/4.0/
 (function () {
 "use strict";
-const PLUGIN_VERSION = '2.0.0';
+const PLUGIN_VERSION = '2.0.1';
 // 本分支不跟随原作者脚本自动更新；发布到自己的 Greasyfork 后再改为 true 并替换为对应脚本 ID
 const PLUGIN_SELF_UPDATE = false;
 const module = { exports: {} };
