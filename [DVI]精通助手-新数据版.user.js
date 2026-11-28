@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [DVI]精通助手
 // @namespace    https://deepveinidle.com/
-// @version      1.2.14
+// @version      1.2.15
 // @author       SHIIN, Yy
 // @description  精通点快捷助手
 // @match        https://deepveinidle.com/*
@@ -19,7 +19,7 @@
 // 许可全文：https://creativecommons.org/licenses/by-nc-sa/4.0/
 (function () {
 "use strict";
-const PLUGIN_VERSION = '1.2.14';
+const PLUGIN_VERSION = '1.2.15';
 // 本分支不跟随原作者脚本自动更新；发布到自己的 Greasyfork 后再改为 true 并替换为对应脚本 ID
 const PLUGIN_SELF_UPDATE = false;
 const module = { exports: {} };
@@ -2890,7 +2890,7 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
     };
     const duration = seconds => !Number.isFinite(seconds) || seconds < 0 ? '时间不定' : seconds < 60 ? `${seconds > 0 && seconds < .1 ? '<0.1' : fmt(seconds)} s` : `${fmt(seconds / 60)} min`;
     const time = seconds => Number.isFinite(seconds) && seconds >= 0 ? `约 ${duration(seconds)}` : '时间不定';
-    let officialRates = new Map(), officialRateAt = 0;
+    let officialRates = new Map(), officialRateAt = 0, officialPoints = null;
     const OFFICIAL_RATE_TTL = 120000;
     const officialSeconds = text => {
         if (typeof text !== 'string') return null;
@@ -2914,6 +2914,11 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
         const match = typeof text === 'string' ? text.match(/([\d,]+)\s*(?:次|tries)/i) : null;
         const value = match ? Number(match[1].replace(/,/g,'')) : NaN;
         return Number.isSafeInteger(value) && value > 0 ? value : null;
+    };
+    const officialPointCount = text => {
+        const digits = typeof text === 'string' ? text.replace(/[^\d]/g,'') : '';
+        const value = digits ? Number(digits) : NaN;
+        return Number.isSafeInteger(value) && value >= 0 ? value : null;
     };
     const officialEntryOf = task => task && (task.kind === 'gather' || task.kind === 'craft') && !task.sourceType && Number.isFinite(task.remaining) && task.remaining > 0 ? officialRates.get(`${task.baseItemId}:${task.rarity}`) ?? null : null;
     const taskTime = task => {
@@ -3315,7 +3320,7 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
         }
         else if (next.coins !== previousCoins) replan();
         else if (availablePoints !== previousPoints) render();
-        if (changed) notify('已切换角色，任务已重置');
+        if (changed) { officialPoints = null; notify('已切换角色，任务已重置'); }
     }
     let officialScanTimer = 0, officialFailAt = 0;
     function scanOfficialRates() {
@@ -3333,8 +3338,12 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
         const tops = () => [...body.querySelectorAll('.coll-top[data-item]')];
         const findTop = id => tops().find(el => el.dataset.item === String(id));
         const rates = new Map();
+        let points = null;
         try {
             clickMode('masteries'); clickMode('log');
+            const available = officialPointCount(root.querySelector('[data-coll-title]')?.textContent);
+            const total = officialPointCount(root.querySelector('.coll-status b')?.textContent);
+            if (available !== null && total !== null) points = {available,total,at:Date.now()};
             for (const tab of [...tabsBox.querySelectorAll('.coll-tab[data-tab]')]) {
                 tab.click();
                 for (const id of tops().map(el => el.dataset.item)) {
@@ -3363,7 +3372,8 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
                 if (originalMode === 'masteries') clickMode('masteries');
             } catch (_) {}
         }
-        if (!rates.size) { officialFailAt = Date.now(); return; }
+        if (points) officialPoints = points;
+        if (!rates.size) { officialFailAt = Date.now(); if (points) render(); return; }
         officialRates = rates;
         officialRateAt = Date.now();
         for (const view of listViews.values()) view.route = null;
@@ -3372,7 +3382,9 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
     }
     const scheduleOfficialScan = () => {
         if (officialScanTimer || disposed || document.hidden) return;
-        if (officialRates.size && Date.now()-officialRateAt < OFFICIAL_RATE_TTL) return;
+        const ratesFresh = officialRates.size && Date.now()-officialRateAt < OFFICIAL_RATE_TTL;
+        const pointsFresh = officialPoints && Date.now()-officialPoints.at < OFFICIAL_RATE_TTL;
+        if (ratesFresh && pointsFresh) return;
         if (!officialRates.size && Date.now()-officialFailAt < 60000) return;
         if (document.querySelector('[data-coll]')?.hidden !== true) return;
         officialScanTimer = later(() => { officialScanTimer = 0; scanOfficialRates(); },400);
@@ -4148,7 +4160,7 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
     const settingKeys = Object.fromEntries(settingControls.map(([action,key]) => [action,key]));
     function statsHTML(className) {
         if (!catalogVerified) return '';
-        const totals = [availablePoints,plan.summary.totalPoints,plan.summary.readyCount].map(value => {
+        const totals = [officialPoints ? officialPoints.available : availablePoints,officialPoints ? officialPoints.total : plan.summary.totalPoints,plan.summary.readyCount].map(value => {
             const text = fmt(value);
             return `<strong style="--value-width:${Math.max(1,text.length) * .65}">${text}</strong>`;
         });
