@@ -8,6 +8,8 @@ Deep Vein Idle（DVI）的油猴单文件插件，游戏数据全部在运行时
 | --- | --- |
 | `[DVI]精通助手-重置版.user.js` | 主插件，约 490 KB 单文件。包含核心计算库、游戏数据加载器、注入游戏的 UI 面板 |
 | `tools/verify-data.cjs` | 数据校验脚本，抓线上 bundle 并断言关键字段 |
+| `tools/rename-sim.cjs` | 压缩名回归测试，改名后重跑解析，抓硬编码压缩符号 |
+| `tools/bundle-cache.cjs` | 抓取线上 bundle 并按游戏版本本地留存原版到 `bundles/<版本>/`（不进 git） |
 | `CLAUDE.md` | 本文件，开发约定与提交规范 |
 
 ## 插件结构（单文件内）
@@ -53,6 +55,7 @@ Deep Vein Idle（DVI）的油猴单文件插件，游戏数据全部在运行时
 - 单文件很大，禁止整体格式化或压缩；改动只动相关行，保留原有注释和压缩风格。
 - 关键数据字段校验：`node tools/verify-data.cjs`（自动抓线上首页与入口 bundle），或 `node tools/verify-data.cjs 某个bundle.js`。脚本打印收藏阈值/点数/品质倍率/宠物首点/排除集合/工具幸运/战斗宠物概率/每强化加成/烟花火药，并做合理性断言；`--save` 更新 `tools/data-baseline.json`，默认会与基线对比。游戏正常调数值导致的基线差异可直接重存；出现结构性错位（如阈值变成 [9,9]）要按规则排查。
 - 压缩名回归测试：`node tools/rename-sim.cjs`（同样支持传本地 bundle，`DVI_PLUGIN` 可指定插件文件）。脚本把 bundle 顶层函数声明连同引用统一改名后重跑解析，成功且关键字段与原名一致才算通过；失败说明加载器里还有硬编码的压缩符号（如旧版 `function xD`），应在规则里改用捕获符号或稳定键名。词法分析复用插件内的 `tokenize`（测试时注入暴露），不另写词法器。
+- 原版 bundle 留存：`node tools/verify-data.cjs`、`node tools/rename-sim.cjs` 抓线上 bundle 时，以及直接运行 `node tools/bundle-cache.cjs`，都会按游戏版本把原版保存到 `bundles/<版本>/<入口文件名>`；已存在则跳过。`bundles/` 已加入 `.gitignore`，只作为本地资料，用于发版后对比新旧结构。版本号取 bundle 内 `[{version:"x.y.z"` 记录的最大值，解析失败时也能归档。
 - 每次改动插件都要升版本号：`@version` 和 `PLUGIN_VERSION` 两处同步 +1（默认 patch，如 1.2.4 → 1.2.5），保持完全一致；只改文档不用升。
 
 ## Git 规范

@@ -6,11 +6,11 @@
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const { fetchBundle } = require('./bundle-cache.cjs');
 
 const root = path.resolve(__dirname, '..');
 const userFile = path.join(root, '[DVI]精通助手-重置版.user.js');
 const baselineFile = path.join(__dirname, 'data-baseline.json');
-const home = process.env.DVI_HOME || 'https://deepveinidle.com/';
 
 function loadExtractor() {
   const lines = fs.readFileSync(userFile, 'utf8').split('\n');
@@ -21,16 +21,8 @@ function loadExtractor() {
   return vm.runInNewContext(code, { console, Date, Math, JSON, performance: { now: () => Date.now() } }, { filename: 'extractor.js' });
 }
 
-async function fetchBundle() {
-  const page = await fetch(home, { headers: { accept: 'text/html' } });
-  const html = await page.text();
-  const matches = [...html.matchAll(/<(?:script|link)[^>]+(?:src|href)="([^"]+\.m?js)"/g)].map(match => new URL(match[1], home).href);
-  const entry = matches.find(url => /\/(?:index|main|app|game|client)[-_.][\w-]{6,}\.m?js$/i.test(url)) || matches[0];
-  if (!entry) throw new Error('首页未找到入口 bundle');
-  console.log('bundle:', entry);
-  const response = await fetch(entry);
-  if (!response.ok) throw new Error('下载 bundle 失败 HTTP ' + response.status);
-  return response.text();
+async function fetchSource() {
+  return (await fetchBundle()).source;
 }
 
 function summarize(data) {
@@ -70,7 +62,7 @@ function check(fields, data) {
 (async () => {
   try {
     const file = process.argv.find(arg => arg.endsWith('.js'));
-    const source = file ? fs.readFileSync(file, 'utf8') : await fetchBundle();
+    const source = file ? fs.readFileSync(file, 'utf8') : await fetchSource();
     const data = loadExtractor().extractGameData(source, { sourceUrl: 'local', bundle: 'local', retrievedDate: new Date().toISOString().slice(0, 10) });
     const fields = summarize(data);
     console.log('游戏版本:', data.version, '| 物品', data.items.length, '| 作业', data.jobs.length);
