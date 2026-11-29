@@ -19,10 +19,11 @@ Deep Vein Idle（DVI）的油猴单文件插件，游戏数据全部在运行时
 ## 数据同步机制
 
 - 指纹算法是 FNV-1a：`长度:8位十六进制`，与插件内 `sourceFingerprint` 一致，用于判断 bundle 是否变化。
-- 适配器面向 1.0.1229：`adaptiveSchema` 内含 R9 变体、`relayout` 结构补丁与 `pin` 常驻绑定；`reshaped` 角色跳过旧文本校验。
+- 适配器面向 1.0.1231：`adaptiveSchema` 内含 R9 变体、`relayout` 结构补丁与 `pin` 常驻绑定；`reshaped` 角色跳过旧文本校验。
 - `pin` 指向游戏压缩后的变量名，每次发版都可能移位，只当快路径：绑定时要求定义类型一致，绑定后再由语义定位覆盖。
-- 语义自动定位（`adaptGameSource` 里 `bindRounds` 之后、`relocate` 区块）：收藏阈值/点数/品质倍率/宠物首点/全局倍率从收藏点数函数的函数体定位；宠物阈值按 `?mj:ij` 结构定位；排除集合按 `new Set([...])` 含 200、70 定位；工具幸运按 `数组[rarity(e)]+...` 用法定位；战斗宠物概率按含 `kind:"pet"` 的函数里小于 1e-4 的数值定位；每强化加成按 `.statPerPlus:` 定位；烟花火药按物品名定位；技能名按含 `melee:"Melee"` 的对象定位；制造技能组按含 cooking/crafting/enhancing 且不含 mining 的字符串数组定位；可交易特例 id 70 按 `.value>0||id===X` 定位。全部按值校验，命中后抢占符号并重跑绑定轮次。若游戏改的是这些特征本身（键名、排除 id），仍需人工更新规则。
-- 提取器支持通用表达式求值（成员/下标/三目/typeof/void/Object.freeze/keys/values/entries、filter/map/flatMap、数组内 `...X.map(...)` 展开）。
+- 语义自动定位（`adaptGameSource` 里 `bindRounds` 之后、`relocate` 区块）：收藏阈值/点数/品质倍率/宠物首点/全局倍率从收藏点数函数的函数体定位；宠物阈值按 `?mj:ij` 结构定位；排除集合按 `new Set([...])` 含 200、70 定位；工具幸运按 `数组[rarity(e)]+...` 用法定位；战斗宠物概率按含 `kind:"pet"` 的函数里小于 1e-4 的数值定位；每强化加成按 `.statPerPlus:` 定位；烟花火药按物品名定位；技能名按含 `melee:"Melee"` 的对象定位；制造技能组按含 cooking/crafting/enhancing 且不含 mining 的字符串数组定位；可交易特例 id 70 按 `.value>0||id===X` 定位；技能宠物表按 `X=Y.filter(e=>te.alchemy||e.skill!=="alchemy")` 过滤链定位（读取后按 `skills` 过滤掉 alchemy 行）。全部按值校验，命中后抢占符号并重跑绑定轮次。若游戏改的是这些特征本身（键名、排除 id），仍需人工更新规则。
+- 宠物判定角色 `dx` 同时接受 1229 的 `const o=go(c);return o>=A&&o<=B` 与 1231 的链式判定（两个区间 + 辅助函数 + `数组.includes(o)`）：提取时把判定函数及其调用的辅助函数体按 `const <局部>=<解码>(<参数>);return <表达式>` 递归编译，输入是基础物品 id，解码函数按恒等处理；编译后要求 `h4` 技能宠物全部判为宠物，否则报错。
+- 提取器支持通用表达式求值（成员/下标/三目/typeof/void/Object.freeze/keys/values/entries、filter/map/flatMap、数组 `includes`、数组内 `...X.map(...)` 展开）。
 - 函数体校验用 `relaxPattern`：正则里单字母局部变量名改成通配，校验只依赖结构、字符串、数字和角色名，不随压缩改名失效；`parseExpression` 的局部键从函数签名或首个局部声明读取。1229 起删掉了已不适用且角色绑定不上的校验（`ff`、`_D`、`Ce`、`Bt`、`BS`、`aF`、`fF`、`Mq`、`tT`、`recordUpgrade`、`jobQuality`、`jobOutput`、`jobInputs` 及 `BC`/`Nd` 的 exact 对比），不要再把它们改回“找不到就跳过”。
 - 不做兜底：解析任何环节缺失或失配都直接报错，面板显示失败原因和重试按钮，不提供缺省值、不吞错误、不回退旧数据。
 - 角色名可能与游戏自身的压缩变量同名（如 `cb`、`xz`）：`...X.map(...)` 的接收者按原始符号解析，角色读不到绑定值时不回退原始符号，避免张冠李戴。
