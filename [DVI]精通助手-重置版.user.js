@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [DVI]精通助手-重置版
 // @namespace    https://deepveinidle.com/
-// @version      2.0.5
+// @version      2.0.6
 // @author       Yy, SHIIN
 // @description  精通点快捷助手
 // @match        https://deepveinidle.com/*
@@ -19,7 +19,7 @@
 // 许可全文：https://creativecommons.org/licenses/by-nc-sa/4.0/
 (function () {
 "use strict";
-const PLUGIN_VERSION = '2.0.5';
+const PLUGIN_VERSION = '2.0.6';
 // 跟随发布在 Greasyfork 的脚本自动更新（脚本 ID 608004）
 const PLUGIN_SELF_UPDATE = true;
 const module = { exports: {} };
@@ -1308,7 +1308,16 @@ const module = { exports: {} };
             return known ? cost : null;
         };
         const valueOf = task => isManufacturing(task) ? (task.cost === 0 ? 0 : task.routeMaterialValue) : task.routeCost;
-        const compareCost = (a,b) => (valueOf(a) ?? Infinity)/a.routeExpectedGain-(valueOf(b) ?? Infinity)/b.routeExpectedGain;
+        // 材料全在仓库时金币/点为 0，任务会并列退回编号顺序；再按满配方材料价值/点比较，无报价时按材料数量/点。
+        const compareMaterialCost = (a,b) => {
+            const bothQuoted = Number.isFinite(a.routeMaterialValue) && Number.isFinite(b.routeMaterialValue);
+            const weight = task => bothQuoted ? task.routeMaterialValue : (task.materials || []).reduce((sum,material)=>sum+number(material.need),0);
+            return weight(a)/a.routeExpectedGain-weight(b)/b.routeExpectedGain;
+        };
+        const compareCost = (a,b) => {
+            const delta = (valueOf(a) ?? Infinity)/a.routeExpectedGain-(valueOf(b) ?? Infinity)/b.routeExpectedGain;
+            return !Number.isNaN(delta) && delta || compareMaterialCost(a,b);
+        };
         const setCost = (task,refresh = !independent) => {
             if (refresh) task.routeCost = costAt(task);
             const value = valueOf(task);
@@ -1369,7 +1378,7 @@ const module = { exports: {} };
             return rows;
         };
         const groupOf = task => isDeferredCollection(task) ? 3 : task.kind === 'forge' ? 2 : priced && isManufacturing(task) ? 1 : 0;
-        // 材料已备齐的制造业任务单独成组置顶：先按金币/点，再按耗时/点，最后按品质/等级/id。
+        // 材料已备齐的制造业任务单独成组置顶：先按金币/点（并列时按满配方材料价值/点），再按耗时/点，最后按品质/等级/id。
         const bucketSort = priority === null;
         const materialReady = task => bucketSort && task.kind !== 'forge' && !isDeferredCollection(task)
             && (task.materials || []).some(material => material.need > 0)
