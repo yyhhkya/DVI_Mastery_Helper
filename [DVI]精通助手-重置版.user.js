@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [DVI]精通助手-重置版
 // @namespace    https://deepveinidle.com/
-// @version      2.0.3
+// @version      2.0.4
 // @author       Yy, SHIIN
 // @description  精通点快捷助手
 // @match        https://deepveinidle.com/*
@@ -19,7 +19,7 @@
 // 许可全文：https://creativecommons.org/licenses/by-nc-sa/4.0/
 (function () {
 "use strict";
-const PLUGIN_VERSION = '2.0.3';
+const PLUGIN_VERSION = '2.0.4';
 // 跟随发布在 Greasyfork 的脚本自动更新（脚本 ID 608004）
 const PLUGIN_SELF_UPDATE = true;
 const module = { exports: {} };
@@ -2843,10 +2843,12 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
     let effectivePrices = null, marketQueryAt = 0, marketCheckAt = 0, marketRetryAt = 0;
     let marketFrame = 0;
     let prices = null, priceTime = '', priceAttempt = 0, priceInterval = 300000, priceBusy = false, priceFailed = false, tab = 'route', busy = false;
-    let renderedHTML = '', renderedTab = '';
+    let renderedHTML = '', renderedTab = '', renderedCompact = false;
     let planDeferred = false, renderDeferred = false, planError = '', planning = false, planRevision = 0, planningContext = '', planSource = null, routeSource = null;
     const pendingRoute = {tasks:[],summary:{},pending:true};
     const canShowPanel = () => !!character && (prefs.collapsed || !catalogVerified || plan.summary.taskCount !== undefined || !!planError);
+    const compactView = () => prefs.collapsed || !canShowPanel();
+    const panelVisible = () => canShowPanel() || compactView() && renderedCompact && !!character;
     const renderedParts = new Map(), listViews = new Map();
     let navigationToken = 0, sessionGeneration = 0;
     const nativeWebSocket = host.WebSocket;
@@ -4196,17 +4198,18 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
         renderDeferred = false;
         syncOfficialPointsTimer();
         if (!canShowPanel()) {
-            root.style.visibility = 'hidden';
+            if (!panelVisible()) root.style.visibility = 'hidden';
             if (character && catalogVerified && (!planning || planningContext !== planningKey())) replan(false,false,true);
             if (renderedHTML) return;
         }
+        const compact = compactView();
         const oldScroll = (shadow.querySelector('.route-scroll') || shadow.querySelector('.content'))?.scrollTop || 0;
-        const navigation = prefs.collapsed ? '' : [['route','任务'],['hidden','隐藏的任务'],['settings','设置']].map(([id,name]) => `<button class="${(tab === 'task' ? taskListTab : tab) === id ? 'active' : ''}" data-action="tab" data-tab="${id}">${name}</button>`).join('') + prioritySelectHTML();
-        const content = prefs.collapsed ? '' : `${statsHTML('stats-main')}<nav>${navigation}</nav><main class="content${tab === 'route' || tab === 'hidden' ? ' route-content' : ''}">${tab === 'route' ? routeHTML() : tab === 'hidden' ? routeHTML(true) : tab === 'task' ? taskHTML() : settingsHTML()}</main>`;
-        const search = prefs.collapsed ? '' : `<input type="search" data-action="search" aria-label="搜索任务名" placeholder="搜索任务" maxlength="120" autocomplete="off" spellcheck="false" value="${esc(searchText)}">`;
-        const backTask = !prefs.collapsed && tab === 'task' ? `<button type="button" class="back-task" data-action="back-list" title="返回任务列表">返回任务</button>` : '';
-        const html = `<header><button type="button" class="panel-title" data-action="toggle-panel" title="${prefs.collapsed ? '展开' : '收起'}" aria-expanded="${!prefs.collapsed}">精通助手</button>${search}<span class="header-tail">${backTask}<button data-action="collapse" title="${prefs.collapsed ? '展开' : '收起'}">${prefs.collapsed ? '＋' : '－'}</button></span></header>${content}${!prefs.collapsed && tab === 'task' ? taskActionsHTML() : ''}<div class="toast" role="status" aria-live="polite" hidden></div><input type="file" accept=".json,application/json" hidden data-file>`;
-        const listView = !prefs.collapsed && (tab === 'route' || tab === 'hidden') ? listViews.get(tab) : null;
+        const navigation = compact ? '' : [['route','任务'],['hidden','隐藏的任务'],['settings','设置']].map(([id,name]) => `<button class="${(tab === 'task' ? taskListTab : tab) === id ? 'active' : ''}" data-action="tab" data-tab="${id}">${name}</button>`).join('') + prioritySelectHTML();
+        const content = compact ? '' : `${statsHTML('stats-main')}<nav>${navigation}</nav><main class="content${tab === 'route' || tab === 'hidden' ? ' route-content' : ''}">${tab === 'route' ? routeHTML() : tab === 'hidden' ? routeHTML(true) : tab === 'task' ? taskHTML() : settingsHTML()}</main>`;
+        const search = compact ? '' : `<input type="search" data-action="search" aria-label="搜索任务名" placeholder="搜索任务" maxlength="120" autocomplete="off" spellcheck="false" value="${esc(searchText)}">`;
+        const backTask = !compact && tab === 'task' ? `<button type="button" class="back-task" data-action="back-list" title="返回任务列表">返回任务</button>` : '';
+        const html = `<header><button type="button" class="panel-title" data-action="toggle-panel" title="${compact ? '展开' : '收起'}" aria-expanded="${!compact}">精通助手</button>${search}<span class="header-tail">${backTask}<button data-action="collapse" title="${compact ? '展开' : '收起'}">${compact ? '＋' : '－'}</button></span></header>${content}${!compact && tab === 'task' ? taskActionsHTML() : ''}<div class="toast" role="status" aria-live="polite" hidden></div><input type="file" accept=".json,application/json" hidden data-file>`;
+        const listView = compact ? null : (tab === 'route' || tab === 'hidden') ? listViews.get(tab) : null;
         const reusedList = !!listView?.node;
         if (html === renderedHTML) {
             if (listView && !listView.node) listView.node = panel.querySelector('main');
@@ -4262,9 +4265,9 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
         for (const [key,child] of current) { child.remove(); renderedParts.delete(key); }
         if (listView) { listView.node = panel.querySelector('main'); syncListSelection(listView); }
         const sameTab = renderedTab === tab;
-        renderedHTML = html; renderedTab = tab;
-        root.classList.toggle('collapsed', prefs.collapsed);
-        root.classList.toggle('task-list', !prefs.collapsed && (tab === 'route' || tab === 'hidden'));
+        renderedHTML = html; renderedTab = tab; renderedCompact = compact;
+        root.classList.toggle('collapsed', compact);
+        root.classList.toggle('task-list', !compact && (tab === 'route' || tab === 'hidden'));
         const area = shadow.querySelector('.route-scroll') || shadow.querySelector('.content');
         const scrollTop = sameTab ? oldScroll : listView?.scrollTop || 0;
         if (area && (scrollTop || oldScroll || reusedList)) area.scrollTop = scrollTop;
@@ -4323,7 +4326,7 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
         let suppressDragClick = false;
         on(shadow, 'click', async event => {
             if (suppressDragClick && event.detail > 0) { suppressDragClick = false; event.preventDefault(); event.stopPropagation(); return; }
-            if (prefs.collapsed && panel.contains(event.target)) {
+            if (compactView() && panel.contains(event.target)) {
                 prefs.collapsed = false; savePrefs(); marketCheckAt = 0; if (planDeferred) replan(false,false,true); render(); scheduleLayout(); return;
             }
             const button = event.target.closest('[data-action]'); if (!button || button.disabled || button.matches('input,select')) return;
@@ -4628,20 +4631,20 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
             const availableWidth = bounds.right - rect.right - 10;
             const canDockRight = !mobileDock && availableWidth >= 280;
             if (canDockRight) expandedWidth = Math.min(expandedWidth, availableWidth);
-            root.style.width = prefs.collapsed ? 'max-content' : `${expandedWidth}px`;
+            root.style.width = compactView() ? 'max-content' : `${expandedWidth}px`;
             if (mobileDock) {
                 const top = Math.min(rect.bottom + 6,Math.max(bounds.top + 8,bounds.bottom - 240));
                 position(rect.left,top,top,bounds);
             } else if (canDockRight) position(rect.right + 2,rect.top,8,bounds);
             else position(rect.left,rect.bottom + 6,8,bounds);
         } else {
-            root.style.width = prefs.collapsed ? 'max-content' : `${expandedWidth}px`;
+            root.style.width = compactView() ? 'max-content' : `${expandedWidth}px`;
             position(prefs.x,prefs.y,8,bounds);
         }
-        root.style.visibility = canShowPanel() ? 'visible' : 'hidden';
+        root.style.visibility = panelVisible() ? 'visible' : 'hidden';
     }
     function measurePanel() {
-        if (mobileLayout.matches || prefs.collapsed) return;
+        if (mobileLayout.matches || compactView()) return;
         const area = shadow.querySelector('.route-scroll');
         if (!area || !panelFitDirty && panelFitWidth === root.clientWidth) return;
         const scrollTop = area.scrollTop;
@@ -4663,7 +4666,7 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
         if (!root) return;
         const mobile = mobileLayout.matches;
         root.style.maxWidth = `${Math.max(0,bounds.right - bounds.left - 16)}px`;
-        if (mobile || prefs.collapsed) root.style.setProperty('--mh-ui-scale','1');
+        if (mobile || compactView()) root.style.setProperty('--mh-ui-scale','1');
         const heightLimit = (bounds.bottom - bounds.top) * .525;
         const compactDesktop = !mobile && heightLimit < 600;
         root.classList.toggle('compact-desktop',compactDesktop);
@@ -4675,11 +4678,11 @@ function bootMasteryAssistant(CORE, DATA, earlySockets, updater, retained, catal
         const minLeft = bounds.left + 8, minTop = Math.max(bounds.top + 8,minimumTop);
         const headerHeight = shadow.querySelector('header').getBoundingClientRect().height;
         const height = mobile ? headerHeight + rect.height - panel.clientHeight
-            : prefs.collapsed ? rect.height : !prefs.docked ? headerHeight : Math.min(panelFitHeight * panelMinScale || rect.height,heightLimit,Math.max(0,bounds.bottom - minTop - 8));
+            : compactView() ? rect.height : !prefs.docked ? headerHeight : Math.min(panelFitHeight * panelMinScale || rect.height,heightLimit,Math.max(0,bounds.bottom - minTop - 8));
         const left = Math.round(Math.max(minLeft,Math.min(Number.isFinite(x) ? x : 20,Math.max(minLeft,bounds.right - rect.width - 8))));
         const top = Math.round(Math.max(minTop,Math.min(Number.isFinite(y) ? y : 85,Math.max(minTop,bounds.bottom - height - 8))));
         const availableHeight = Math.min(Math.max(0,bounds.bottom - top - 8),mobile ? Infinity : heightLimit);
-        const panelScale = mobile || prefs.collapsed || !panelFitHeight ? 1 : Math.max(panelMinScale,Math.min(1,Math.floor(availableHeight / panelFitHeight * 100) / 100));
+        const panelScale = mobile || compactView() || !panelFitHeight ? 1 : Math.max(panelMinScale,Math.min(1,Math.floor(availableHeight / panelFitHeight * 100) / 100));
         root.classList.toggle('compact-height',compactDesktop || mobile && availableHeight < 300);
         root.style.setProperty('--mh-ui-scale',String(panelScale));
         root.style.setProperty('--mh-available-height',`${availableHeight / panelScale}px`);
