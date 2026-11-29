@@ -6,7 +6,7 @@ Deep Vein Idle（DVI）的油猴单文件插件，游戏数据全部在运行时
 
 | 文件 | 作用 |
 | --- | --- |
-| `[DVI]精通助手-新数据版.user.js` | 主插件，约 490 KB 单文件。包含核心计算库、游戏数据加载器、注入游戏的 UI 面板 |
+| `[DVI]精通助手-重置版.user.js` | 主插件，约 490 KB 单文件。包含核心计算库、游戏数据加载器、注入游戏的 UI 面板 |
 | `sync-plugin.cjs` | 已废弃：原用于同步内置数据指纹，插件不再内置数据后失效 |
 | `一键更新数据.bat` | 已废弃：调用上面的同步脚本 |
 | `同步说明.txt` | 已废弃：原同步流程说明 |
@@ -48,7 +48,7 @@ Deep Vein Idle（DVI）的油猴单文件插件，游戏数据全部在运行时
 
 ## 开发与验证
 
-- 语法检查：`node --check "[DVI]精通助手-新数据版.user.js"`。
+- 语法检查：`node --check "[DVI]精通助手-重置版.user.js"`。
 - 核心逻辑可离线测试：抽出 `(function (root, factory) {` 到 `const CORE = module.exports;` 之间的代码，配合一份从 bundle 提取出的数据 JSON 在 Node 里跑 `normalizeCharacter` / `planTasks`。
 - UI 与游戏联动只能实机验证：装进油猴、打开游戏页、看控制台报错。
 - 单文件很大，禁止整体格式化或压缩；改动只动相关行，保留原有注释和压缩风格。

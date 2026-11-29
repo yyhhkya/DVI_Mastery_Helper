@@ -8,7 +8,7 @@ const path = require('path');
 const vm = require('vm');
 
 const root = path.resolve(__dirname, '..');
-const userFile = path.join(root, '[DVI]精通助手-新数据版.user.js');
+const userFile = path.join(root, '[DVI]精通助手-重置版.user.js');
 const baselineFile = path.join(__dirname, 'data-baseline.json');
 const home = process.env.DVI_HOME || 'https://deepveinidle.com/';
 

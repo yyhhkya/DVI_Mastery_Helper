@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /*
- * [DVI]精通助手 · 新数据版同步脚本
+ * [DVI]精通助手 · 重置版同步脚本
  *
  * 用途：游戏更新后，自动获取最新游戏 bundle，算出新指纹与版本号，
  *      并写进插件的 BUNDLED_GAME_DATA / BUNDLED_GAME_FINGERPRINT，
@@ -13,7 +13,7 @@
  *
  * 可选环境变量 / 参数：
  *   第 2 个参数可指定模板插件路径（默认取同目录的
- *   「[DVI]精通助手-新数据版.user.js」或 「[DVI]精通助手-1.2.2.user.js」）
+ *   「[DVI]精通助手-重置版.user.js」或 「[DVI]精通助手-1.2.2.user.js」）
  */
 const fs = require('fs');
 const path = require('path');
@@ -66,7 +66,7 @@ function pickVersion(source) {
 
 function findTemplate(dir, explicit) {
   if (explicit) return explicit;
-  const names = ['[DVI]精通助手-新数据版.user.js', '[DVI]精通助手-1.2.2.user.js', '[DVI]精通助手.patched.user.js'];
+  const names = ['[DVI]精通助手-重置版.user.js', '[DVI]精通助手-1.2.2.user.js', '[DVI]精通助手.patched.user.js'];
   for (const n of names) {
     const p = path.join(dir, n);
     if (fs.existsSync(p)) return p;
@@ -129,7 +129,7 @@ function findTemplate(dir, explicit) {
     if (!out.includes(needle)) log(`   ⚠ 模板里没有「${label}」改动，这一版不会包含它`);
   }
 
-  const outPath = path.join(path.dirname(tpl), '[DVI]精通助手-新数据版.user.js');
+  const outPath = path.join(path.dirname(tpl), '[DVI]精通助手-重置版.user.js');
   const tmp = path.join(require('os').tmpdir(), 'dvi-sync-check.js');
   fs.writeFileSync(tmp, out, 'utf8');
   try {
