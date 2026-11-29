@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [DVI]精通助手-重置版
 // @namespace    https://deepveinidle.com/
-// @version      2.0.6
+// @version      2.0.7
 // @author       Yy, SHIIN
 // @description  精通点快捷助手
 // @match        https://deepveinidle.com/*
@@ -19,7 +19,7 @@
 // 许可全文：https://creativecommons.org/licenses/by-nc-sa/4.0/
 (function () {
 "use strict";
-const PLUGIN_VERSION = '2.0.6';
+const PLUGIN_VERSION = '2.0.7';
 // 跟随发布在 Greasyfork 的脚本自动更新（脚本 ID 608004）
 const PLUGIN_SELF_UPDATE = true;
 const module = { exports: {} };
@@ -2729,7 +2729,7 @@ function startPluginUpdates(version) {
     try { host[KEY]?.dispose(); } catch (_) {}
     const abort = new AbortController();
     let disposed = false, updateTimer = null, updateTimeout = null, updateBusy = false, updateNextAt = 0, pendingUpdate = null, openedUpdate = '';
-    const UPDATE_KEY = 'dvi.mastery.update-opened.v1', UPDATE_INTERVAL = 3600000, UPDATE_RETRY = 900000;
+    const UPDATE_KEY = 'dvi.mastery.update-opened.v1', UPDATE_INTERVAL = 600000, UPDATE_RETRY = 900000;
     const UPDATE_API = 'https://api.greasyfork.org/en/scripts/608004.json';
     const UPDATE_INSTALL = 'https://update.greasyfork.org/scripts/608004/%5BDVI%5D%E7%B2%BE%E9%80%9A%E5%8A%A9%E6%89%8B-%E9%87%8D%E7%BD%AE%E7%89%88.user.js';
     const versionParts = value => typeof value === 'string' && value.length <= 64 && /^\d+(?:\.\d+)*$/.test(value) ? value.split('.').map(Number) : null;
