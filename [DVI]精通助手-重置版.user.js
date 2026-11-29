@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [DVI]精通助手-重置版
 // @namespace    https://deepveinidle.com/
-// @version      2.0.2
+// @version      2.0.3
 // @author       Yy, SHIIN
 // @description  精通点快捷助手
 // @match        https://deepveinidle.com/*
@@ -19,9 +19,9 @@
 // 许可全文：https://creativecommons.org/licenses/by-nc-sa/4.0/
 (function () {
 "use strict";
-const PLUGIN_VERSION = '2.0.2';
-// 本分支不跟随原作者脚本自动更新；发布到自己的 Greasyfork 后再改为 true 并替换为对应脚本 ID
-const PLUGIN_SELF_UPDATE = false;
+const PLUGIN_VERSION = '2.0.3';
+// 跟随发布在 Greasyfork 的脚本自动更新（脚本 ID 608004）
+const PLUGIN_SELF_UPDATE = true;
 const module = { exports: {} };
 (function (root, factory) {
     'use strict';
@@ -2687,8 +2687,8 @@ function startPluginUpdates(version) {
     const abort = new AbortController();
     let disposed = false, updateTimer = null, updateTimeout = null, updateBusy = false, updateNextAt = 0, pendingUpdate = null, openedUpdate = '';
     const UPDATE_KEY = 'dvi.mastery.update-opened.v1', UPDATE_INTERVAL = 3600000, UPDATE_RETRY = 900000;
-    const UPDATE_API = 'https://api.greasyfork.org/en/scripts/601366.json';
-    const UPDATE_INSTALL = 'https://update.greasyfork.org/scripts/601366/%5BDVI%5D%E7%B2%BE%E9%80%9A%E5%8A%A9%E6%89%8B.user.js';
+    const UPDATE_API = 'https://api.greasyfork.org/en/scripts/608004.json';
+    const UPDATE_INSTALL = 'https://update.greasyfork.org/scripts/608004/%5BDVI%5D%E7%B2%BE%E9%80%9A%E5%8A%A9%E6%89%8B-%E9%87%8D%E7%BD%AE%E7%89%88.user.js';
     const versionParts = value => typeof value === 'string' && value.length <= 64 && /^\d+(?:\.\d+)*$/.test(value) ? value.split('.').map(Number) : null;
     function newerVersion(next, current) {
         const a = versionParts(next), b = versionParts(current);
@@ -2727,7 +2727,7 @@ function startPluginUpdates(version) {
             const text = await response.text();
             if (disposed || request.signal.aborted || text.length > 65536) return;
             const data = JSON.parse(text);
-            if (data?.id !== 601366 || data.deleted !== false || data.namespace !== 'https://deepveinidle.com/' || !versionParts(data.version)) return;
+            if (data?.id !== 608004 || data.deleted !== false || data.namespace !== 'https://deepveinidle.com/' || !versionParts(data.version)) return;
             const installed = typeof GM_info === 'object' && versionParts(GM_info?.script?.version) ? GM_info.script.version : version;
             updateNextAt = Date.now()+UPDATE_INTERVAL;
             if (newerVersion(data.version,installed)) openUpdate(data.version);
