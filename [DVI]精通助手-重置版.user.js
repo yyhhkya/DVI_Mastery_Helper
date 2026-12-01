@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         [DVI]精通助手-重置版
 // @namespace    https://deepveinidle.com/
-// @version      2.0.9
+// @version      2.0.10
 // @author       Yy, SHIIN
 // @description  精通点快捷助手
 // @match        https://deepveinidle.com/*
@@ -19,7 +19,7 @@
 // 许可全文：https://creativecommons.org/licenses/by-nc-sa/4.0/
 (function () {
 "use strict";
-const PLUGIN_VERSION = '2.0.9';
+const PLUGIN_VERSION = '2.0.10';
 // 跟随发布在 Greasyfork 的脚本自动更新（脚本 ID 608004）
 const PLUGIN_SELF_UPDATE = true;
 const module = { exports: {} };
@@ -2174,7 +2174,7 @@ function adaptGameSource(source,schema=adaptiveSchema()) {
         for(const entry of entries){
             if(!entry.length)continue;
             if(entry[0].value==='[')continue;
-            if(entry.length!==3||!['name','string'].includes(entry[0].type)||entry[1].value!==':'||entry[2].type!=='string')return null;
+            if(entry.length!==3||!['name','string'].includes(entry[0].type)||entry[1].value!==':'||!['name','string'].includes(entry[2].type))return null;
             if(entry[0].type==='string'&&!entry[0].value.startsWith('"'))continue;
             const key=entry[0].type==='string'?JSON.parse(entry[0].value):entry[0].value;if(keys.has(key))return null;keys.add(key);
         }
