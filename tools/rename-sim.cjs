@@ -58,6 +58,22 @@ function isPropertyPosition(tokens, index) {
   return false;
 }
 
+// for (... of ...) 里的 of 是关键字，不是标识符：bundle 里确实存在叫 of 的顶层函数，
+// 若把关键字也一起改名，重命名后的源码语义就变了，形状匹配会误报。
+function isForOfKeyword(tokens, index) {
+  if (tokens[index].value !== 'of') return false;
+  let depth = 0;
+  for (let at = index - 1; at >= 0; at--) {
+    const value = tokens[at].value;
+    if ([')', ']', '}'].includes(value)) depth++;
+    else if (['(', '[', '{'].includes(value)) {
+      if (depth) depth--;
+      else return value === '(' && tokens[at - 1]?.value === 'for';
+    }
+  }
+  return false;
+}
+
 function renameTopLevelFunctions(source, tokens) {
   const names = topLevelFunctions(tokens);
   const identifiers = new Set(tokens.filter(token => token.type === 'name').map(token => token.value));
@@ -72,7 +88,7 @@ function renameTopLevelFunctions(source, tokens) {
   tokens.forEach((token, index) => {
     if (token.start > at) out += source.slice(at, token.start);
     at = token.end;
-    const replacement = token.type === 'name' && rename.has(token.value) && !isPropertyPosition(tokens, index) ? rename.get(token.value) : null;
+    const replacement = token.type === 'name' && rename.has(token.value) && !isPropertyPosition(tokens, index) && !isForOfKeyword(tokens, index) ? rename.get(token.value) : null;
     out += replacement ?? token.value;
   });
   if (at < source.length) out += source.slice(at);
